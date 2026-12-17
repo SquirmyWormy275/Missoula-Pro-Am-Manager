@@ -1,7 +1,7 @@
 {
   "include": ["."],
   "exclude": ["**/__pycache__", "uploads/**", "instance/**"],
-  "pythonVersion": "3.13",
+  "pythonVersion": "3.11",
   "typeCheckingMode": "basic",
   "reportMissingTypeStubs": "none",
   "reportMissingModuleSource": "none"

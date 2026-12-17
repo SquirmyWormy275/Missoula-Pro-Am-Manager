@@ -470,8 +470,11 @@ event.payouts = {"1": 500, "2": 300, "3": 200, "4": 100}
 
 ### Prerequisites
 
-- **Python 3.11.18**. Use `pyenv install 3.11.18 && pyenv local 3.11.18` or let `mise` or `uv` read `.python-version`. If you used Python 3.10, create a fresh virtual environment with 3.11.18 before installing dependencies. The patched Pillow dependency for PDF generation requires Python 3.11 or newer. Keep `runtime.txt`, `.python-version` and the application CI jobs aligned. The standalone read-only tournament audit uses separate, hash-locked wheels in `requirements-audit.lock`.
-- Check syntax with `python -m compileall app.py routes services models` on the pinned interpreter. Some f-strings accepted by 3.12 fail on 3.11. See the [Railway pre-deploy incident](docs/solutions/build-errors/railway-python-310-fstring-backslash-deploy-failure-2026-04-23.md).
+- **Python 3.11.18**. Use the version in `.python-version` for local work,
+  application CI and the next deployment candidate. Recreate the virtual
+  environment and verify `python --version` before installing dependencies.
+  Python 3.12 and later accept f-string syntax that 3.11 rejects. See the
+  [earlier deployment incident](docs/solutions/build-errors/railway-python-310-fstring-backslash-deploy-failure-2026-04-23.md).
 - pip
 
 ### Installation
