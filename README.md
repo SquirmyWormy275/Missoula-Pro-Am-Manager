@@ -1,11 +1,13 @@
-# Missoula Pro Am Manager — V2.14.19
+# Missoula Pro Am Manager — V2.14.20
 
 A web-based tournament management system for the Missoula Pro Am timbersports competition.
 
-V2.14.19 enforces tournament assignments for staff, protects relay payout editing
-and limits the public handicap feed to completed history. Existing credentials and scores are
-preserved. See [Security controls and rollout](docs/SECURITY_CONTROLS.md) before
-preparing offline devices for this update.
+V2.14.20 groups ranked competitors by ability, separates users of shared
+equipment and assigns college and pro Stock Saw to stands **1 and 2**.
+Use [Preflight and the judge checklist](docs/SCHEDULING_VERIFICATION.md)
+to review pending schedules. This update preserves saved tournaments and
+completed results. See [Security controls and rollout](docs/SECURITY_CONTROLS.md)
+before preparing offline devices.
 
 ## Rehearse a show
 
@@ -596,5 +598,4 @@ Operational docs:
 
 ---
 
-*Setup and version references checked October 11, 2026. Application version:
-2.14.19, as declared in [pyproject.toml](pyproject.toml).*
+*Application version [2.14.20](pyproject.toml) · December 17, 2026*
