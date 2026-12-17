@@ -1331,3 +1331,42 @@ def test_saved_left_dummy_warning_survives_manual_flight_changes(
     if expected:
         assert rows[0]['heat_ids'] == [h.id for h in heats]
         assert 'Flight 1, slot 1' in rows[0]['detail']
+
+
+@pytest.mark.parametrize('mode', ['roundrobin', 'cluster'])
+def test_plan_the_whole_college_event_before_reserving_the_last_safe_stand_slot(db_session, mode):
+    """Heat 2 needs an earlier slot than the greedy placement of Heat 1 leaves free."""
+    from services.flight_builder import (
+        find_stand_conflicts,
+        integrate_college_spillover_into_flights,
+    )
+    from tests.test_flight_builder_integration import _make_flight, _make_heat, _place_heat
+
+    t = _make_tournament(db_session)
+    neutral = _make_event(db_session, t, 'Underhand', stand_type='underhand')
+    cookie = _make_event(db_session, t, 'Cookie Stack', stand_type='cookie_stack')
+    previous = _make_event(db_session, t, 'Another college event', 'college', stand_type='underhand')
+    speed = _make_event(db_session, t, 'Standing Block Speed', 'college', stand_type='standing_block')
+    team = _make_team(db_session, t)
+    athlete = _make_college(db_session, t, team, 'Second heat', event_ids=[previous.id, speed.id])
+    a, b = [_make_flight(db_session, t, i) for i in (1, 2)]
+    for i in range(1, 10):
+        _place_heat(_make_heat(db_session, neutral, i, []), a, i)
+    last = _make_heat(db_session, previous, 1, [athlete.id])
+    _place_heat(last, a, 10)
+    for i in range(1, 11):
+        event = cookie if i == 8 else neutral
+        _place_heat(_make_heat(db_session, event, 1 if i == 8 else i + 9, []), b, i)
+    first = _make_heat(db_session, speed, 1, [])
+    second = _make_heat(db_session, speed, 2, [athlete.id])
+    db_session.flush()
+    original = [f.get_heats_ordered() for f in (a, b)]
+    result = integrate_college_spillover_into_flights(t, [speed.id], placement_mode=mode)
+    db_session.flush()
+    current = [f.get_heats_ordered() for f in (a, b)]
+    order = current[0] + current[1]
+    assert [[h for h in group if h.event_id != speed.id] for group in current] == original
+    assert order.index(first) < order.index(second)
+    assert abs(order.index(last) - order.index(second)) >= 4
+    assert result['unavoidable_stand_conflicts'] == find_stand_conflicts(order) == []
+    assert all(len({h.flight_position for h in group}) == len(group) for group in current)

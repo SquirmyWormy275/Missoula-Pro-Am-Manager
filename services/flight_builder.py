@@ -1948,18 +1948,18 @@ def integrate_college_spillover_into_flights(
 
     def _candidate_insert_index(candidate_flight, candidate_heat):
         placed_heats = flight_heats[candidate_flight.id]
-        if (
-            candidate_flight is not last_flight
-            or _is_chokerman_run2_heat(candidate_heat)
-        ):
-            return len(placed_heats)
         insert_at = len(placed_heats)
-        while (
-            insert_at > 0
-            and _is_chokerman_run2_heat(placed_heats[insert_at - 1])
-            and placed_heats[insert_at - 1].status == 'pending'
-        ):
-            insert_at -= 1
+        if _is_chokerman_run2_heat(candidate_heat):
+            return insert_at
+        # A later heat may already be integrated, or tentatively placed
+        # first during a backwards search. Never cross it or the closer.
+        for index, other in enumerate(placed_heats):
+            if candidate_flight is last_flight and _is_chokerman_run2_heat(other):
+                return index
+            if other.event_id == candidate_heat.event_id and (
+                other.run_number, other.heat_number
+            ) > (candidate_heat.run_number, candidate_heat.heat_number):
+                return index
         return insert_at
 
     def _projected_order(candidate_flight=None, candidate_heat=None, at=None):
@@ -1984,35 +1984,24 @@ def integrate_college_spillover_into_flights(
     def _conflict_identity(conflict):
         return tuple(conflict['heat_ids'])
 
-    def _spacing_cost(projected_order, candidate_heat):
-        candidate_position = next(
-            index for index, placed_heat in enumerate(projected_order)
-            if placed_heat is candidate_heat
-        )
-        violation_count = 0
-        total_shortfall = 0
-        candidate_uids = {assignment.uid for assignment in candidate_heat.assignments}
-        for competitor_uid in candidate_uids:
-            other_positions = [
-                index for index, placed_heat in enumerate(projected_order)
-                if placed_heat is not candidate_heat
-                and competitor_uid in {
-                    assignment.uid for assignment in placed_heat.assignments
-                }
-            ]
-            previous = [position for position in other_positions if position < candidate_position]
-            following = [position for position in other_positions if position > candidate_position]
-            neighboring_positions = []
-            if previous:
-                neighboring_positions.append(max(previous))
-            if following:
-                neighboring_positions.append(min(following))
-            for other_position in neighboring_positions:
-                gap = abs(candidate_position - other_position)
-                if gap < MIN_HEAT_SPACING:
-                    violation_count += 1
-                    total_shortfall += MIN_HEAT_SPACING - gap
-        return violation_count, total_shortfall
+    def _spacing_cost(order, added_ids):
+        # Use the same next-event threshold as the saved Saturday audit,
+        # including starts on either side of a flight boundary.
+        consecutive = count = shortfall = 0
+        for _, first, second, minimum in competitor_intervals(order):
+            gap = second - first
+            if gap < minimum and (order[first].id in added_ids or order[second].id in added_ids):
+                consecutive += gap == 1
+                count += 1
+                shortfall += minimum - gap
+        return consecutive, count, shortfall
+
+    def _setup_cost(order, existing):
+        conflicts = [
+            c for c in find_stand_conflicts(order)
+            if _conflict_identity(c) not in existing
+        ]
+        return len(conflicts), sum(_STAND_CONFLICT_GAP - c['gap'] for c in conflicts)
 
     def _event_order_key(event):
         # Reserve the few gaps on Pole 2 for the mandatory climb. Place
@@ -2067,8 +2056,7 @@ def integrate_college_spillover_into_flights(
         _conflict_identity(conflict) for conflict in find_stand_conflicts(initial_order)
     }
 
-    def _choose_flight(heat):
-        nonlocal flight_idx
+    def _choose_flight(heat, cursor, direction):
 
         if placement_mode == PLACEMENT_MODE_CLUSTER:
             preferred_flights = [
@@ -2083,7 +2071,7 @@ def integrate_college_spillover_into_flights(
                 ]
         else:
             preferred_flights = [
-                flights[(flight_idx + offset) % len(flights)]
+                flights[(cursor + direction * offset) % len(flights)]
                 for offset in range(len(flights))
             ]
 
@@ -2104,23 +2092,9 @@ def integrate_college_spillover_into_flights(
             ]
             if event_keys != sorted(event_keys):
                 continue
-            spacing_count, spacing_shortfall = _spacing_cost(projected_order, heat)
-            projected_conflicts = find_stand_conflicts(projected_order)
-            new_conflicts = [
-                conflict for conflict in projected_conflicts
-                if _conflict_identity(conflict) not in current_conflict_ids
-            ]
-            stand_conflict_shortfall = sum(
-                _STAND_CONFLICT_GAP - conflict['gap']
-                for conflict in new_conflicts
-            )
             rank = (
-                spacing_count > 0,
-                spacing_count,
-                spacing_shortfall,
-                len(new_conflicts) > 0,
-                len(new_conflicts),
-                stand_conflict_shortfall,
+                _spacing_cost(projected_order, {heat.id}),
+                _setup_cost(projected_order, current_conflict_ids),
                 preference,
             )
             candidates.append((rank, candidate_flight))
@@ -2130,13 +2104,12 @@ def integrate_college_spillover_into_flights(
                 f'Cannot place {heat.event.display_name} heat {heat.heat_number} in sequence. '
                 'Rebuild pending flights before adding spillover.'
             )
-        best, target = min(candidates, key=lambda item: item[0])
+        (rest, setup, _), target = min(candidates, key=lambda item: item[0])
         insert_at = _candidate_insert_index(target, heat)
-        # An end-of-flight slot may force a field conflict. Before accepting
-        # that fallback, check the interior of pending flights. Only use it
-        # if no new field conflicts arise and rest is at least as good.
-        if best[3]:
-            for rank, flight in sorted(candidates, key=lambda row: row[0]):
+        # If flight ends leave a field or recovery conflict, try the
+        # interior without worsening either one or reversing an event.
+        if rest[1] or setup[0]:
+            for _, flight in sorted(candidates, key=lambda row: row[0]):
                 end = _candidate_insert_index(flight, heat)
                 for at in range(end - 1, -1, -1):
                     trial = _projected_order(flight, heat, at)
@@ -2149,16 +2122,32 @@ def integrate_college_spillover_into_flights(
                     if any(_conflict_identity(c) not in current_conflict_ids
                            for c in find_stand_conflicts(trial)):
                         continue
-                    if _spacing_cost(trial, heat) <= best[1:3]:
+                    spacing = _spacing_cost(trial, {heat.id})
+                    if spacing < rest or (setup[0] and spacing == rest):
+                        if not spacing[1]:
+                            return flight, at
+                        rest, setup = spacing, (0, 0)
                         target, insert_at = flight, at
-                        break
-                else:
-                    continue
-                if target == flight and insert_at < end:
-                    break
-        if placement_mode == PLACEMENT_MODE_ROUNDROBIN:
-            flight_idx = (flight_list_indexes[target.id] + 1) % len(flights)
         return target, insert_at
+
+    def _plan_event(pending, direction):
+        # Simulate the entire event before changing any persisted positions.
+        # An initially safe first heat can otherwise use the last reset
+        # window and force every following heat into the wrong setup.
+        cursor = flight_idx if direction == 1 else len(flights) - 1
+        plan = []
+        for heat in pending[::direction]:
+            target, at = _choose_flight(heat, cursor, direction)
+            flight_heats[target.id].insert(at, heat)
+            plan.append((heat, target, at))
+            cursor = (flight_list_indexes[target.id] + direction) % len(flights)
+
+        order = _projected_order()
+        rest = _spacing_cost(order, {h.id for h in pending})
+        setup = _setup_cost(order, initial_conflict_ids)
+        for _, target, at in reversed(plan):
+            flight_heats[target.id].pop(at)
+        return plan, rest, setup
 
     def _append_to_flight(heat, target, insert_at=None):
         placed_heats = flight_heats[target.id]
@@ -2191,19 +2180,25 @@ def integrate_college_spillover_into_flights(
 
     for event, heats in event_heat_groups:
         per_event += 1
-        for heat in heats:
-            if heat.status == 'completed':
-                skipped_completed += 1
-                continue
-            # Keep preexisting placement if already integrated.
-            if heat.flight_id is not None:
-                continue
-            if event.name == "Chokerman's Race":
-                # Always place at end of last flight (show climax — sealed position).
+        skipped_completed += sum(h.status == 'completed' for h in heats)
+        pending = [h for h in heats if h.status != 'completed' and h.flight_id is None]
+        if not pending:
+            continue
+        if event.name == "Chokerman's Race":
+            for heat in pending:
                 _append_to_flight(heat, last_flight)
-            else:
-                _append_to_flight(heat, *_choose_flight(heat))
-            integrated += 1
+        else:
+            plan, rest, setup = _plan_event(pending, 1)
+            if len(pending) > 1 and (setup[0] or rest[1]):
+                alternate, other_rest, other_setup = _plan_event(pending, -1)
+                if (other_rest <= rest and other_setup <= setup
+                        and (other_setup < setup or other_rest < rest)):
+                    plan = alternate
+            for heat, target, at in plan:
+                _append_to_flight(heat, target, at)
+            if placement_mode == PLACEMENT_MODE_ROUNDROBIN:
+                flight_idx = (flight_list_indexes[pending[-1].flight_id] + 1) % len(flights)
+        integrated += len(pending)
 
     validate_chokerman_closer_invariant(
         tournament,
