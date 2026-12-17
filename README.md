@@ -7,9 +7,16 @@ and limits the public handicap feed to completed history. Existing credentials a
 preserved. See [Security controls and rollout](docs/SECURITY_CONTROLS.md) before
 preparing offline devices for this update.
 
+For race-day devices, follow the [offline-device preparation and rollout
+checklist](docs/OFFLINE_DEVICE_ROLLOUT.md). It covers account-bound preparation,
+cold-offline rehearsal, queue reconciliation, and a record for each device.
+[See the Chromium rehearsal](docs/evidence/offline-preparation-20261217.md#cold-browser-rehearsal)
+for the result of stopping the server and reopening both prepared heats.
+
 ## Quick Start
 
-The repository pins Python 3.10.13 in `.python-version` and `runtime.txt`.
+The application and its CI jobs use Python 3.11.18. Create a fresh virtual
+environment when upgrading from 3.10. See the [runtime change](docs/SECURITY_CONTROLS.md#application-runtime) for the dependency and deployment checks.
 Run these commands from the repository directory in an activated virtual
 environment. See [local development](#local-development)
 for developer tooling and [DEVELOPMENT.md](DEVELOPMENT.md) for configuration.
