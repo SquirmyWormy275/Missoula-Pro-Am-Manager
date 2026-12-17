@@ -1,5 +1,10 @@
 # Heat & Flight Generation Audit
 
+> Historical audit. For the 2026-12-17 owner clarification, ranked heat
+> examples, atomic reorders, and current tests, start with the
+> [scheduling verification guide](SCHEDULING_VERIFICATION.md). Older references
+> below to a snake draft for ranked fields or Stock Saw on 7 and 8 are superseded.
+
 **Generated:** 2026-04-09
 **Auditor:** Claude Code (systematic code read)
 **Version:** V2.8.0

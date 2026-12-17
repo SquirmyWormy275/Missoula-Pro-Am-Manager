@@ -140,11 +140,11 @@ class TeamValidator:
 class CollegeCompetitorValidator:
     """Validates college competitor data and event entries."""
 
-    MAX_CLOSED_EVENTS = 6
+    MAX_CLOSED_EVENTS = config.MAX_CLOSED_EVENTS_PER_ATHLETE
     REQUIRED_FIELDS = ['name', 'gender']
 
     @classmethod
-    def validate(cls, competitor: CollegeCompetitor) -> ValidationResult:
+    def validate(cls, competitor: CollegeCompetitor, *, college_events=None) -> ValidationResult:
         """Validate a single college competitor."""
         result = ValidationResult()
 
@@ -168,11 +168,16 @@ class CollegeCompetitorValidator:
 
         # Check event entries
         events = competitor.get_events_entered()
-        closed_event_count = 0
-
-        for event_name in events:
-            if event_name in [e['name'] for e in config.COLLEGE_CLOSED_EVENTS]:
-                closed_event_count += 1
+        if college_events is None and getattr(competitor, 'tournament_id', None) is not None:
+            college_events = Event.query.filter_by(
+                tournament_id=competitor.tournament_id, event_type='college',
+            ).all()
+        if college_events:
+            closed_event_count = competitor.count_closed_events(college_events)
+        else:
+            # Before tournament setup an import can only supply event names.
+            defaults = {e['name'] for e in config.COLLEGE_CLOSED_EVENTS}
+            closed_event_count = len(defaults.intersection(events))
 
         if closed_event_count > cls.MAX_CLOSED_EVENTS:
             result.add_error(
@@ -196,9 +201,10 @@ class CollegeCompetitorValidator:
         """Validate all college competitors in a tournament."""
         result = ValidationResult()
         competitors = CollegeCompetitor.query.filter_by(tournament_id=tournament_id).all()
+        college_events = Event.query.filter_by(tournament_id=tournament_id, event_type='college').all()
 
         for competitor in competitors:
-            result.merge(cls.validate(competitor))
+            result.merge(cls.validate(competitor, college_events=college_events))
 
         return result
 

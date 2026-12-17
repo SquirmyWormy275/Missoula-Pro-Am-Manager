@@ -83,6 +83,9 @@ def test_import_gear_generate_scratch_score_and_finalize(app, db_session, tmp_pa
                "If yes, provide your gear sharing partner's name and the events you are sharing..."]
     sheet.append(headers)
     names = ['Rehearsal Owner', 'Rehearsal First', 'Rehearsal Second', 'Rehearsal Newcomer']
+    # The original four all declare the same item by the end of the edit.
+    # A fifth entrant with independent gear makes a legal multi-cutter heat.
+    names.append('Rehearsal Independent')
     for index, name in enumerate(names):
         sheet.append([name, 'Male', f'rehearsal-{index}@example.invalid', 'Yes',
                       'Yes' if index == 1 else 'No', 'No' if index == 1 else 'Yes',
@@ -101,8 +104,8 @@ def test_import_gear_generate_scratch_score_and_finalize(app, db_session, tmp_pa
     assert response.status_code == 302
     roster = {comp.name: comp for comp in tournament.pro_competitors.all()}
     assert set(roster) == set(names)
-    assert EventResult.query.filter_by(event_id=underhand.id).count() == 4
-    owner, first, second, newcomer = (roster[name] for name in names)
+    assert EventResult.query.filter_by(event_id=underhand.id).count() == 5
+    owner, first, second, newcomer = (roster[name] for name in names[:4])
     assert first.is_left_handed_springboard is True
     assert set(gear_partner_names(owner.get_gear_sharing()[str(underhand.id)])) == {first.name, second.name}
 
@@ -121,6 +124,8 @@ def test_import_gear_generate_scratch_score_and_finalize(app, db_session, tmp_pa
         )
         assert response.status_code == 302
         assert event.heats.count() > 0
+    sharing = {owner.id, first.id, second.id, newcomer.id}
+    assert all(len(sharing.intersection(heat.get_competitors())) <= 1 for heat in underhand.heats.all())
     for heat in springboard.heats.all():
         if first.id in heat.get_competitors():
             assert heat.get_stand_for_competitor(first.id) == 4
@@ -160,7 +165,8 @@ def test_import_gear_generate_scratch_score_and_finalize(app, db_session, tmp_pa
         return client.post(url, data={**fields, **values}, headers=async_headers)
 
     multi_heat = next(heat for heat in underhand.heats.all() if len(heat.get_competitors()) > 1)
-    comp_id = multi_heat.get_competitors()[0]
+    comp_id = roster['Rehearsal Independent'].id
+    assert comp_id in multi_heat.get_competitors()
     saved = save(multi_heat, {f't1_run1_{comp_id}': '10', f't2_run1_{comp_id}': '10'})
     assert saved.status_code == 200 and saved.get_json()['category'] == 'warning'
     assert multi_heat.status != 'completed' and not underhand.is_finalized
@@ -170,6 +176,9 @@ def test_import_gear_generate_scratch_score_and_finalize(app, db_session, tmp_pa
 
     for event in (underhand, springboard, climb):
         for heat in event.heats.all():
+            if not heat.get_competitors():
+                assert heat.status == 'completed'
+                continue
             values = {}
             run = 'run2' if heat.run_number == 2 else 'run1'
             for competitor_id in heat.get_competitors():

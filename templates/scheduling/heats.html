@@ -507,7 +507,7 @@
                 <div class="card-body text-center py-5">
                     <i class="bi bi-layers display-1 text-muted"></i>
                     <h4 class="mt-4">No Heats Generated Yet</h4>
-                    <p class="text-muted">Generate heats to distribute competitors across stands using snake draft.</p>
+                    <p class="text-muted">Generate heats to group competitors and assign available stands.</p>
                     <form action="{{ url_for('scheduling.generate_heats', tournament_id=tournament.id, event_id=event.id) }}" method="POST">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                         <button type="submit" class="btn btn-proam btn-lg">

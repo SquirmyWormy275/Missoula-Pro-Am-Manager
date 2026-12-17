@@ -71,8 +71,15 @@ Allowed partner-event shapes:
 Heat generation owns event-level placement only. It must:
 
 - Use active competitors who are entered in the event.
+- Check each active college athlete against the six closed-event limit.
+  Count the event once regardless of the saved name or ID. An open event
+  counts only if the operator has changed it to closed.
 - Respect event-specific capacity.
-- Use ability ordering before resource spreading when rankings exist.
+- Keep nearby pro ability ranks in the same heat. Rank 1 is fastest.
+  Use the better-ranked partner to order a pair. Group marked slow Springboard
+  cutters near the end. A gear or left-dummy conflict takes priority.
+- With no relevant rankings, keep the existing unranked distribution.
+  Judges supply ranks and slow flags. The scheduler does not infer cut times.
 - Keep reciprocal partner units together as one stand unit.
 - Reject generation when a partnered entrant is invalid; do not publish a
   partial event or show with that entrant omitted or placed solo.
@@ -122,6 +129,13 @@ ascending heat-number sequence across the whole Saturday show. Reorder APIs
 must reject an invalid order; an audit warning after the schedule has changed
 is not sufficient.
 
+Read the saved assignments in Preflight before publishing. A pending heat with
+an invalid stand, incomplete saw pair, shared item used by different entries,
+or repeated course is a blocker. An out-of-order event is also a blocker.
+Rebuilding can repair these errors. The post-generation check must roll back
+a full build if it leaves them in place. Athlete rest and changeover spacing
+are planning targets that still need a judge's review.
+
 ## College Spillover
 
 Saturday college spillover is not an independent schedule. It is integrated into
@@ -129,7 +143,7 @@ the Saturday pro flight sequence after pro flights are built.
 
 Mandatory rules:
 
-- Chokerman Run 2 is Saturday spillover and closes the show.
+- Speed Climb and Chokerman Run 2 move to Saturday. Chokerman closes the show.
 - Pro-Am Relay is placed before college spillover so mandatory closing events can
   still land after it when configured.
 - Selected non-mandatory spillover events are distributed by the flight builder's
@@ -137,20 +151,23 @@ Mandatory rules:
 
 ## Physical Stand Rules
 
-Hand-saw events use the saw stand field as two reset groups.
+Single Buck, Double Buck and Jack & Jill share eight stands. The first hand-saw
+heat of each day uses stands 1–4. The next uses 5–8. Alternate in actual running
+order across event, gender and flight boundaries. At most four solo entries or
+four intact pairs can cut at once. Non-saw heats do not reset the rotation.
 
-Stock Saw rule:
+The owner confirmed on 2026-12-17 that **college and pro Stock Saw use stands
+1 and 2**. Two cutters take one stand each. Single-cutter heats alternate 1, 2,
+1, 2 within each run. Two-cutter heats do not advance the solo rotation.
+Hot Saw uses stands 1–4. Review changeover warnings for all three saw setups.
 
-- ALL Stock Saw — pro and college — runs on physical saw stands 7 and 8 only.
-- Solo heats alternate 7, 8, 7, 8... so the off-stand can be set up while the
-  on-stand runs. Pair heats use 7 + 8.
-- Docs that say "Stock Saw stands 1-2" or that draw a pro/college distinction
-  on stand numbers are stale.
+Save the running order with its stand assignments. A failed reassignment must
+roll back the reorder. Preserve completed heat records, including old numbers.
 
 Springboard rule:
 
-- Left-handed springboard cutters use the configured left-handed dummy stand.
-- The generator spreads left-handed cutters before the general fill.
+- Left-handed pro Springboard cutters use dummy 4.
+- Each heat can use stand 4 for at most one left-handed cutter.
 - The generator adds heats until no heat needs the left-handed dummy more than
   once. It fails before replacement if the configured stand set cannot support
   that layout.
@@ -187,9 +204,14 @@ Warning-only:
 
 - Advisory schedule quality warnings when a valid but suboptimal schedule can
   still run.
-- Left-handed springboard overflow that the field crew can consciously accept.
+- Multiple left-handed heats in one flight. Check dummy changeover time.
+  At most one left-handed pro cutter may occupy a heat.
 
 ## Handicap Marks And Scoring
+
+For college Underhand Hard Hit and Standing Block Hard Hit, the fewest cuts
+win. The faster elapsed time breaks a tie. Preserve the scoring convention
+of an existing event that already has results.
 
 Every heat entrant must have a result or an explicit non-finish before the heat
 can be completed and the event finalized. A blank entrant keeps the heat open;
@@ -269,8 +291,7 @@ must not be described as production-ready evidence.
 
 - Older `FlightLogic.md` revisions and historical notes allowed unpaired
   partnered entrants to be placed solo. That rule is stale under this contract.
-- Older requirements mention Stock Saw stands 1-2. Per operator decision
-  (2026-04-27), ALL Stock Saw runs on stands 7-8. There is no pro/college
-  stand distinction.
+- The 2026-12-17 owner clarification supersedes the 2026-04-27 stand ruling.
+  The old Stock Saw numbers 7 and 8 belong only to historical records.
 - Any route or doc that presents preflight as optional for blocking partner data
   is incomplete. Generation must enforce the same invariant.

@@ -7,12 +7,8 @@ whatever stand they started on. Judges couldn't alternate set-ups — stand 7
 stayed cold while stand 8 ran every heat.
 
 The rebalance service walks heats in (run_number, heat_number) order and
-forces solos to alternate 7/8, plus normalizes pair heats that may have
-inherited wrong stand numbers from the flight-builder move route's
-`_next_stand` (starts counting at 1, ignoring the 7/8 convention).
-
-Run:
-    pytest tests/test_stock_saw_stand_rebalance.py -v
+forces solos to alternate between 1 and 2. The April 2026 example keeps the
+old input numbers so it also exercises correction of unscored legacy layouts.
 """
 
 import os
@@ -139,7 +135,7 @@ def _stands_in_order(event):
 def test_screenshot_bug_four_solos_all_on_stand_8(db_session, tournament):
     """Exact race-day pattern: pairs at 1-2 + 7-9, solos at 3-6 + 10, every
     solo parked on stand 8 because scratched partners were always the stand-7
-    seat. Rebalance must turn solos into 7, 8, 7, 8, 7 in heat_number order."""
+    seat. Rebalance must turn solos into 1, 2, 1, 2, 1 in heat_number order."""
     from services.heat_generator import rebalance_stock_saw_solo_stands
 
     ev = _make_event(db_session, tournament, "Stock Saw", "college", "M")
@@ -156,33 +152,14 @@ def test_screenshot_bug_four_solos_all_on_stand_8(db_session, tournament):
 
     changed = rebalance_stock_saw_solo_stands(ev)
 
-    # Solos are 3, 4, 5, 6, 10 → alternation by solo-index gives 7, 8, 7, 8, 7.
-    # Heat 3: 7, Heat 4: 8, Heat 5: 7, Heat 6: 8, Heat 10: 7.
-    # Originals were 8, 8, 8, 8, 7 → four heats change (3, 5, 6 match new, 4 matches old).
-    # Actually: 3:8→7 (change), 4:8→8 (no change), 5:8→7 (change), 6:8→8 (no change), 10:7→7 (no change)
-    # So 2 changes. But wait — alternation uses a monotonic counter that runs
-    # across all heats, not solos only: after pair heats, counter stays at 7.
-    # Let me re-check against implementation.
-
+    # The five solos and five pairs all started on the previous field.
     stands = _stands_in_order(ev)
-    # Pairs always render as [7, 8]; we only check solos.
-    solo_stands = [s[0] for hn, run, s in stands if len(s) == 1]
-    assert solo_stands == [
-        7,
-        8,
-        7,
-        8,
-        7,
-    ], f"Solo stands should alternate starting at 7; got {solo_stands}"
-    # Pair heats must still be [7, 8].
-    pair_stands = [s for hn, run, s in stands if len(s) == 2]
-    for s in pair_stands:
-        assert s == [7, 8], f"Pair heat must use both stands 7 and 8; got {s}"
-    # At least some heats changed (3 of 5 solos were wrong: 3, 5, 6).
-    assert changed >= 1
+    assert [s[0] for hn, run, s in stands if len(s) == 1] == [1, 2, 1, 2, 1]
+    assert [s for hn, run, s in stands if len(s) == 2] == [[1, 2]] * 5
+    assert changed == 10
 
 
-def test_all_solos_alternate_7_8_7_8(db_session, tournament):
+def test_all_solos_alternate_1_2_1_2(db_session, tournament):
     from services.heat_generator import rebalance_stock_saw_solo_stands
 
     ev = _make_event(db_session, tournament, "Stock Saw", "college", "M")
@@ -192,13 +169,13 @@ def test_all_solos_alternate_7_8_7_8(db_session, tournament):
     rebalance_stock_saw_solo_stands(ev)
     stands = _stands_in_order(ev)
     solo_stands = [s[0] for _, _, s in stands]
-    assert solo_stands == [7, 8, 7, 8, 7]
+    assert solo_stands == [1, 2, 1, 2, 1]
 
 
-def test_pro_stock_saw_is_rebalanced_to_7_8(db_session, tournament):
-    """DOMAIN_CONTRACT (2026-04-27): ALL Stock Saw — pro and college —
-    runs on stands 7-8. Pro events with off-stand assignments are pulled
-    onto 7."""
+def test_pro_stock_saw_is_rebalanced_to_1_2(db_session, tournament):
+    """Owner decision (2026-12-17): ALL Stock Saw — pro and college —
+    runs on stands 1-2. Pro events with off-stand assignments are pulled
+    onto 1."""
     from services.heat_generator import rebalance_stock_saw_solo_stands
 
     ev = _make_event(db_session, tournament, "Stock Saw", "pro", "M")
@@ -206,7 +183,7 @@ def test_pro_stock_saw_is_rebalanced_to_7_8(db_session, tournament):
     changed = rebalance_stock_saw_solo_stands(ev)
     assert changed == 1
     stands = _stands_in_order(ev)
-    assert stands[0][2] == [7]
+    assert stands[0][2] == [1]
 
 
 def test_non_stock_saw_event_is_not_touched(db_session, tournament):
@@ -221,22 +198,19 @@ def test_non_stock_saw_event_is_not_touched(db_session, tournament):
 
 
 def test_pair_heat_with_corrupted_stands_gets_fixed(db_session, tournament):
-    """flights.py:_next_stand starts counting at 1, so a move into an empty
-    target heat lands the mover on stand 1 — wrong for Stock Saw. Rebalance
-    pulls pair heats back onto [7, 8]."""
+    """A pending pair with a mix of current and legacy seats must use 1 and 2."""
     from services.heat_generator import rebalance_stock_saw_solo_stands
-
     ev = _make_event(db_session, tournament, "Stock Saw", "college", "M")
-    # Pair with one on stand 1 (wrong) and one on stand 7 (right).
+    # Pair with one on stand 1 (right) and one on stand 7 (wrong).
     _make_heat(db_session, ev, 1, [401, 402], {"401": 1, "402": 7})
 
     rebalance_stock_saw_solo_stands(ev)
     stands = _stands_in_order(ev)
-    assert stands[0][2] == [7, 8], "pair heat with bad stands should be normalized"
+    assert stands[0][2] == [1, 2], "pair heat with bad stands should be normalized"
 
 
-def test_pro_stock_saw_solo_alternates_7_8(db_session, tournament):
-    """DOMAIN_CONTRACT (2026-04-27): pro Stock Saw solos alternate 7, 8, 7, 8
+def test_pro_stock_saw_solo_alternates_1_2(db_session, tournament):
+    """Owner decision (2026-12-17): pro Stock Saw solos alternate 1, 2, 1, 2
     just like college, so the off-stand can reset between heats."""
     from services.heat_generator import rebalance_stock_saw_solo_stands
 
@@ -248,7 +222,7 @@ def test_pro_stock_saw_solo_alternates_7_8(db_session, tournament):
     rebalance_stock_saw_solo_stands(ev)
     stands = _stands_in_order(ev)
     solo_stands = [s[0] for _, _, s in stands]
-    assert solo_stands == [7, 8, 7]
+    assert solo_stands == [1, 2, 1]
 
 
 def test_idempotent(db_session, tournament):
@@ -270,7 +244,7 @@ def test_idempotent(db_session, tournament):
 
 def test_dual_run_resets_alternation_at_run_boundary(db_session, tournament):
     """Dual-run events run each run independently — run 2 alternation starts
-    fresh at stand 7, not continuing from where run 1 left off."""
+    fresh at stand 1, not continuing from where run 1 left off."""
     from services.heat_generator import rebalance_stock_saw_solo_stands
 
     ev = _make_event(
@@ -282,17 +256,17 @@ def test_dual_run_resets_alternation_at_run_boundary(db_session, tournament):
         requires_dual_runs=True,
     )
     # Run 1: three solos with random starting stands.
-    _make_heat(db_session, ev, 1, [601], {"601": 8}, run_number=1)
-    _make_heat(db_session, ev, 2, [602], {"602": 8}, run_number=1)
-    _make_heat(db_session, ev, 3, [603], {"603": 7}, run_number=1)
+    _make_heat(db_session, ev, 1, [601], {"601": 2}, run_number=1)
+    _make_heat(db_session, ev, 2, [602], {"602": 2}, run_number=1)
+    _make_heat(db_session, ev, 3, [603], {"603": 1}, run_number=1)
     # Run 2: same three competitors.
-    _make_heat(db_session, ev, 1, [601], {"601": 8}, run_number=2)
-    _make_heat(db_session, ev, 2, [602], {"602": 8}, run_number=2)
-    _make_heat(db_session, ev, 3, [603], {"603": 7}, run_number=2)
+    _make_heat(db_session, ev, 1, [601], {"601": 2}, run_number=2)
+    _make_heat(db_session, ev, 2, [602], {"602": 2}, run_number=2)
+    _make_heat(db_session, ev, 3, [603], {"603": 1}, run_number=2)
 
     rebalance_stock_saw_solo_stands(ev)
     stands = _stands_in_order(ev)
     run1_solos = [s[0] for hn, run, s in stands if run == 1 and len(s) == 1]
     run2_solos = [s[0] for hn, run, s in stands if run == 2 and len(s) == 1]
-    assert run1_solos == [7, 8, 7], f"run 1 solos must alternate; got {run1_solos}"
-    assert run2_solos == [7, 8, 7], f"run 2 solos must alternate; got {run2_solos}"
+    assert run1_solos == [1, 2, 1], f"run 1 solos must alternate; got {run1_solos}"
+    assert run2_solos == [1, 2, 1], f"run 2 solos must alternate; got {run2_solos}"

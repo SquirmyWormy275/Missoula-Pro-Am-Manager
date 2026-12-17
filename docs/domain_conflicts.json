@@ -26,32 +26,33 @@
     },
     {
       "id": "stock-saw-stands-pro-vs-college",
-      "title": "Stock Saw stands 1-2 vs College Stock Saw 7-8",
+      "title": "Stock Saw uses stands 1 and 2 in both divisions",
       "category": "physical_stands",
       "severity": "high",
       "status": "implemented",
-      "contract_rule": "ALL Stock Saw (pro + college) runs on physical saw stands 7-8 only.",
+      "contract_rule": "Use stands 1 and 2 for all college and pro Stock Saw heats.",
       "conflicting_sources": [
-        {
-          "file": "FlightLogic.md",
-          "line": 346,
-          "text": "Older stand table said stock_saw uses stands 1-2 only."
-        },
         {
           "file": "docs/Alex's Docs/ProAM requirements",
           "line": 173,
-          "text": "Requirement language mentions Stock Saw on stands 1 and 2 without pro/college distinction."
+          "text": "College and pro Stock Saw use stands 1 and 2."
+        },
+        {
+          "file": "docs/DOMAIN_CONTRACT.md",
+          "line": 294,
+          "text": "The April 27 ruling specified 7 and 8. The December 17 owner clarification supersedes it."
         }
       ],
-      "proposed_resolution": "Keep the pro/college distinction explicit in the contract and in FlightLogic.md.",
-      "decision": "Accepted pro/college distinction.",
-      "decision_note": "I dont know how many fucking times I have to say this. ALL stock saw will be done on stands 7 and 8",
+      "proposed_resolution": "Keep the same physical positions in both divisions and preserve scored history.",
+      "decision": "Use stands 1 and 2 for both divisions.",
+      "decision_note": "Confirmed by the owner on 2026-12-17. Replaces the 2026-04-27 decision to use 7 and 8.",
       "test_coverage": [
         "tests/test_stock_saw_stand_rebalance.py",
-        "tests/test_stock_saw_solo_alternation_bug.py"
+        "tests/test_stock_saw_solo_alternation_bug.py",
+        "tests/test_owner_scheduling.py"
       ],
-      "updated_at": "2026-04-27T23:59:02+00:00",
-      "updated_by": "STRATHEX"
+      "updated_at": "2026-12-17T17:51:00+00:00",
+      "updated_by": "Codex per owner clarification"
     },
     {
       "id": "preflight-warning-vs-generation-enforcement",

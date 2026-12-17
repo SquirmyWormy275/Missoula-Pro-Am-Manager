@@ -776,11 +776,16 @@ def _upsert_event(
         )
 
     event.scoring_type = event_config["scoring_type"]
-    event.scoring_order = (
-        "highest_wins"
-        if event_config["scoring_type"] in ["score", "distance", "hits"]
-        else "lowest_wins"
-    )
+    # A Hard Hit result counts cuts to finish the block. Fewer wins.
+    # Preserve an existing convention once any result has been recorded.
+    if not event.is_hard_hit or event.id is None or (
+        not event.is_finalized and event.status != 'completed'
+        and not any(row.status != 'pending' or row.result_value is not None
+                    for row in event.results.all())
+    ):
+        event.scoring_order = event_config.get("scoring_order") or (
+            "highest_wins" if event.scoring_type in {"score", "distance"} else "lowest_wins"
+        )
     event.is_open = is_open
     event.is_partnered = event_config.get("is_partnered", False)
     event.partner_gender_requirement = event_config.get("partner_gender")
@@ -1023,6 +1028,23 @@ def day_schedule(tournament_id):
 # ---------------------------------------------------------------------------
 
 
+def _save_event_order(tournament, cfg):
+    """Save the display order and its physical hand-saw rotation atomically."""
+    from flask import jsonify
+
+    from services.saw_block_assignment import assign_saw_blocks
+
+    try:
+        tournament.set_schedule_config(cfg)
+        db.session.flush()
+        assign_saw_blocks(tournament, commit=False)
+        db.session.commit()
+    except (ValueError, RuntimeError) as exc:
+        db.session.rollback()
+        return jsonify({"ok": False, "code": "stand_conflict", "error": str(exc)}), 409
+    return None
+
+
 @scheduling_bp.route("/<int:tournament_id>/events/reorder-friday", methods=["POST"])
 @serialize_sqlite_schedule_writer
 def reorder_friday_events(tournament_id):
@@ -1039,14 +1061,11 @@ def reorder_friday_events(tournament_id):
 
     cfg = tournament.get_schedule_config()
     cfg["friday_event_order"] = event_ids
-    tournament.set_schedule_config(cfg)
-    db.session.commit()
+    failure = _save_event_order(tournament, cfg)
+    if failure:
+        return failure
     log_action("friday_event_order_set", "tournament", tournament_id, {"order": event_ids})
     invalidate_tournament_caches(tournament_id)
-
-    from services.saw_block_assignment import trigger_saw_block_recompute
-
-    trigger_saw_block_recompute(tournament)
 
     return jsonify({"ok": True})
 
@@ -1067,8 +1086,9 @@ def reorder_saturday_events(tournament_id):
 
     cfg = tournament.get_schedule_config()
     cfg["saturday_event_order"] = event_ids
-    tournament.set_schedule_config(cfg)
-    db.session.commit()
+    failure = _save_event_order(tournament, cfg)
+    if failure:
+        return failure
     log_action("saturday_event_order_set", "tournament", tournament_id, {"order": event_ids})
     invalidate_tournament_caches(tournament_id)
     return jsonify({"ok": True})
@@ -1099,14 +1119,11 @@ def reset_event_order(tournament_id):
     else:
         cfg.pop("friday_event_order", None)
         cfg.pop("saturday_event_order", None)
-    tournament.set_schedule_config(cfg)
-    db.session.commit()
+    failure = _save_event_order(tournament, cfg)
+    if failure:
+        return failure
     log_action("event_order_reset", "tournament", tournament_id, {"day": day or "both"})
     invalidate_tournament_caches(tournament_id)
-
-    from services.saw_block_assignment import trigger_saw_block_recompute
-
-    trigger_saw_block_recompute(tournament)
 
     return jsonify({"ok": True})
 

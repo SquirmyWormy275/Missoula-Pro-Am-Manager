@@ -576,6 +576,7 @@ command is `flask db upgrade` via Railway `preDeployCommand`
 
 Operational docs:
 
+- [Verify heats, stand assignments and Saturday flights](docs/SCHEDULING_VERIFICATION.md)
 - [Release Checklist](docs/RELEASE_CHECKLIST.md)
 - [Rollback SOP](docs/ROLLBACK_SOP.md)
 - [GitHub Required Settings](docs/GITHUB_REQUIRED_SETTINGS.md)

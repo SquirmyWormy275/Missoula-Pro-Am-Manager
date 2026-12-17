@@ -160,7 +160,7 @@ def _serialize_heat_detail(tournament: Tournament, event: Event, heat: Heat) -> 
 @record_print("heat_sheets")
 def heat_sheets(tournament_id):
     """Print-ready heat sheets for all flights and events."""
-    from services.flight_builder import _STAND_CONFLICT_GAP
+    from services.flight_builder import _STAND_CONFLICT_GAP, find_stand_conflicts
     from services.time_utils import utc_now_naive
 
     tournament = db.get_or_404(Tournament, tournament_id)
@@ -220,6 +220,8 @@ def heat_sheets(tournament_id):
                 competitors_out.append({
                     "name": name,
                     "stand": assignments.get(str(cid), "?"),
+                    "label": _stand_label(event.stand_type, assignments.get(str(cid)))
+                    if event.stand_type == "speed_climb" else assignments.get(str(cid), "?"),
                     "status": result_status.get((event.id, cid), "pending"),
                 })
             heat_rows.append(
@@ -230,33 +232,19 @@ def heat_sheets(tournament_id):
                 }
             )
         if heat_rows:
-            # Detect Cookie Stack / Standing Block conflicts within this flight
-            conflicts = []
-            indexed = [
-                (i, row["heat"], row["event"].stand_type)
-                for i, row in enumerate(heat_rows)
-            ]
-            conflict_pairs = [("cookie_stack", "standing_block")]
-            for i, _h, st_i in indexed:
-                if not st_i:
-                    continue
-                for pair_a, pair_b in conflict_pairs:
-                    if st_i not in (pair_a, pair_b):
-                        continue
-                    conflict_type = pair_b if st_i == pair_a else pair_a
-                    for j, _h2, st_j in indexed:
-                        if (
-                            st_j == conflict_type
-                            and abs(i - j) < _STAND_CONFLICT_GAP
-                            and i != j
-                        ):
-                            conflicts.append(
-                                {"pos_a": i + 1, "pos_b": j + 1, "gap": abs(i - j)}
-                            )
-                            break
-            flight_data.append(
-                {"flight": flight, "heats": heat_rows, "stand_conflicts": conflicts}
-            )
+            flight_data.append({"flight": flight, "heats": heat_rows, "stand_conflicts": []})
+
+    # Include turnover across flight boundaries. Show each warning once,
+    # with the later heat, even if the previous setup was in another flight.
+    ordered = [row["heat"] for group in flight_data for row in group["heats"]]
+    by_heat = {row["heat"].id: group for group in flight_data for row in group["heats"]}
+    for conflict in find_stand_conflicts(ordered):
+        previous, current = conflict["heat_ids"]
+        by_heat[current]["stand_conflicts"].append({
+            "first": by_heat[previous]["flight"].flight_number,
+            "types": [s.replace("_", " ").title() for s in conflict["stand_types"]],
+            "gap": conflict["gap"],
+        })
 
     # Also gather heats with no flight (college events, standalone)
     no_flight_heats = []
@@ -325,6 +313,8 @@ def heat_sheets(tournament_id):
                 competitors_out.append({
                     "name": name,
                     "stand": assignments.get(str(cid), "?"),
+                    "label": _stand_label(event.stand_type, assignments.get(str(cid)))
+                    if event.stand_type == "speed_climb" else assignments.get(str(cid), "?"),
                     "status": result_status.get((event.id, cid), "pending"),
                 })
             heat_rows.append(

@@ -819,6 +819,7 @@ class TestBuiltFlightStructure:
 PHYSICAL_STAND_PAIRS = (
     ('cookie_stack', 'standing_block'),
     ('hot_saw', 'stock_saw'),
+    ('hot_saw', 'saw_hand'),
     ('saw_hand', 'stock_saw'),
     ('obstacle_pole', 'speed_climb'),
 )
@@ -1121,8 +1122,8 @@ class TestFullyValidTournament:
         comp1 = _make_pro(db_session, tournament, 'Alice', event_ids=[event.id])
         comp2 = _make_pro(db_session, tournament, 'Bob', event_ids=[event.id])
         heat = _make_heat(db_session, event)
-        _make_heat_assignment(db_session, heat.id, comp1.id)
-        _make_heat_assignment(db_session, heat.id, comp2.id)
+        _make_heat_assignment(db_session, heat.id, comp1.id, stand_number=1)
+        _make_heat_assignment(db_session, heat.id, comp2.id, stand_number=2)
 
         # Create a partnered event with even entrant count
         partnered = _make_event(db_session, tournament, 'Double Buck', gender='M',
@@ -1132,8 +1133,8 @@ class TestFullyValidTournament:
         p1.partners = json.dumps({str(partnered.id): p2.name})
         p2.partners = json.dumps({str(partnered.id): p1.name})
         heat2 = _make_heat(db_session, partnered)
-        _make_heat_assignment(db_session, heat2.id, p1.id)
-        _make_heat_assignment(db_session, heat2.id, p2.id)
+        _make_heat_assignment(db_session, heat2.id, p1.id, stand_number=1)
+        _make_heat_assignment(db_session, heat2.id, p2.id, stand_number=1)
 
         from services.preflight import build_preflight_report
         report = build_preflight_report(tournament)

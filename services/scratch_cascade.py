@@ -32,7 +32,22 @@ SCRATCH_UNDO_WINDOW_MINUTES = 30
 
 
 class ScratchCascadeConflict(RuntimeError):
-    """A live PostgreSQL row lock prevented a scratch cascade from starting."""
+    """A conflicting write or invalid stand layout prevented the entire change."""
+
+
+def _rebalance_after_roster_change(event_ids):
+    """Keep the scratch or its undo in the same savepoint as its stand repair."""
+    from models import Event
+    from services.heat_generator import rebalance_stock_saw_solo_stands
+
+    for event_id in sorted(event_ids):
+        event = db.session.get(Event, event_id)
+        if event is not None:
+            try:
+                rebalance_stock_saw_solo_stands(event)
+            except (ValueError, RuntimeError) as exc:
+                logger.warning("Could not reassign Stock Saw stands for event %s", event_id, exc_info=True)
+                raise ScratchCascadeConflict("Unable to assign Stock Saw stands.") from exc
 
 
 @dataclass
@@ -1161,29 +1176,9 @@ def execute_cascade(competitor, effects, judge_user_id, tournament) -> dict:
                 touched_event_ids.add(heat.event_id)
 
         # --- Stock Saw solo-stand rebalance ----------------------------------
-        # The V2.14.13 rebalance is wired into the heats-page scratch route but
-        # NOT this cascade path. Without it, scratching the stand-7 seat from a
-        # pair heat leaves the survivor stuck on stand 8, and judges end up
-        # running six solo heats in a row on the same physical stand. Walk the
-        # events we actually mutated above and re-alternate 7/8 for each.
-        # Scope is gated by `rebalance_stock_saw_solo_stands` itself —
-        # all Stock Saw (pro + college) runs on stands 7-8 per
-        # DOMAIN_CONTRACT; non-stock-saw events early-return.
-        if touched_event_ids:
-            try:
-                from services.heat_generator import rebalance_stock_saw_solo_stands
-                for ev_id in touched_event_ids:
-                    ev = db.session.get(Event, ev_id)
-                    if ev is not None:
-                        rebalance_stock_saw_solo_stands(ev)
-            except Exception:
-                # Rebalance must never break a scratch — log and continue.
-                logger.warning(
-                    "scratch_cascade: stock saw rebalance failed for competitor %s; "
-                    "stands left as-is",
-                    competitor.id,
-                    exc_info=True,
-                )
+        # Removing one cutter can strand all survivors on a single stand.
+        # Rebalance touched Stock Saw events in both divisions.
+        _rebalance_after_roster_change(touched_event_ids)
 
         if snapshot["unfinalized_events"]:
             db.session.flush()
@@ -1824,23 +1819,9 @@ def reverse_cascade(
         # survivor onto the alternating stand, so blindly restoring the
         # scratched competitor's original stand can land two competitors on the
         # same one.  rebalance_stock_saw_solo_stands forces a pair back onto
-        # 7 and 8 in comp order, which repairs exactly that collision, and
+        # 1 and 2 in comp order, which repairs exactly that collision, and
         # early-returns for every event that is not Stock Saw.
-        if restored_event_ids:
-            try:
-                from services.heat_generator import rebalance_stock_saw_solo_stands
-                for ev_id in restored_event_ids:
-                    ev = db.session.get(Event, ev_id)
-                    if ev is not None:
-                        rebalance_stock_saw_solo_stands(ev)
-            except Exception:
-                # A rebalance failure must never break an undo.
-                logger.warning(
-                    "scratch_cascade: stock saw rebalance failed on undo for "
-                    "competitor %s; stands left as restored",
-                    competitor_id,
-                    exc_info=True,
-                )
+        _rebalance_after_roster_change(restored_event_ids)
 
         # --- Rebuild college points -----------------------------------------
         if affected_college_competitor_ids:

@@ -760,13 +760,13 @@ def _scratch_through_the_real_route(client, comp_id, comp_type):
 
 
 def _assert_solo_alternation(layout, event_label):
-    """The DOMAIN_CONTRACT: solos alternate 7,8,7,8... in heat order within a
-    run, starting at 7, pairs always occupy exactly {7, 8}, and no stand
-    outside [7, 8] ever appears in Stock Saw."""
-    expected_next = 7
+    """The DOMAIN_CONTRACT: solos alternate 1,2,1,2... in heat order within a
+    run, starting at 1, pairs always occupy exactly {1, 2}, and no stand
+    outside [1, 2] ever appears in Stock Saw."""
+    expected_next = 1
     for heat_number, comps, stands in layout:
-        assert set(stands.values()) <= {7, 8}, (
-            f"{event_label} heat {heat_number} uses a stand outside 7/8: {stands}"
+        assert set(stands.values()) <= {1, 2}, (
+            f"{event_label} heat {heat_number} uses a stand outside 1/2: {stands}"
         )
         if len(comps) == 1:
             got = stands.get(comps[0])
@@ -774,10 +774,10 @@ def _assert_solo_alternation(layout, event_label):
                 f"{event_label} heat {heat_number}: solo on stand {got}, "
                 f"alternation expected {expected_next}"
             )
-            expected_next = 15 - expected_next  # 7 <-> 8
+            expected_next = 3 - expected_next  # 1 <-> 2
         elif len(comps) == 2:
-            assert set(stands.values()) == {7, 8}, (
-                f"{event_label} heat {heat_number}: pair not on 7+8: {stands}"
+            assert set(stands.values()) == {1, 2}, (
+                f"{event_label} heat {heat_number}: pair not on 1+2: {stands}"
             )
 
 
@@ -812,7 +812,7 @@ def test_a_cascade_scratch_rebalances_the_whole_stock_saw_event(app, client):
 
     The rebalance normalizes the entire event, so this single scratch must
     also retroactively repair the six stranded solos. Asserted against the
-    documented contract (alternate from 7 within each run), not against a
+    documented contract (alternate from 1 within each run), not against a
     hardcoded stand list.
     """
     _scratch_through_the_real_route(client, SS_SCRATCH_ID, "college")
@@ -829,12 +829,10 @@ def test_a_cascade_scratch_rebalances_the_whole_stock_saw_event(app, client):
     )
     _assert_solo_alternation(layout, "Stock Saw M")
 
-    # The untouched pairs keep their exact seats. A rebalance that churns
-    # already-correct pairs passes a set-based check ({7,8} either way) and
-    # still reprints every judge sheet for no reason.
+    # Pending legacy pairs move together, retaining their relative order.
     for hn in (8, 9):
         seat7, seat8 = SS_M_PAIRS_BEFORE[hn]
-        assert by_heat[hn][1] == {seat7: 7, seat8: 8}, (
+        assert by_heat[hn][1] == {seat7: 1, seat8: 2}, (
             f"heat {hn}: pair orientation churned to {by_heat[hn][1]}"
         )
 
@@ -864,8 +862,8 @@ def test_a_scratch_in_another_event_leaves_stock_saw_and_its_own_stands_alone(
     """Two scopes at once. Scratching a Single Buck man must not wake the
     Stock Saw rebalance (event scoping), and the rebalance must not touch
     Single Buck's own stands (the _is_stock_saw early return: Single Buck
-    legitimately uses stands outside 7/8, and a rebalance that 'repaired'
-    it onto 7/8 would corrupt the event while looking like a fix).
+    legitimately uses stands outside 1/2, and a rebalance that 'repaired'
+    it onto 1/2 would corrupt the event while looking like a fix).
     """
     from models.heat import Heat
 
@@ -895,9 +893,9 @@ def test_a_scratch_in_another_event_leaves_stock_saw_and_its_own_stands_alone(
 
 
 @pytest.mark.sev1
-def test_run_two_alternation_starts_fresh_at_stand_7(app, client):
+def test_run_two_alternation_starts_fresh_at_stand_1(app, client):
     """Runs are balanced independently (the generator's documented rule):
-    run 2's first solo starts back at 7 no matter where run 1 ended. The
+    run 2's first solo starts back at 1 no matter where run 1 ended. The
     real event has one run, so the second is staged; a rebalance that
     carries alternation across the run boundary passes every single-run
     test and still hands the crew a back-to-back on race day.
@@ -931,8 +929,8 @@ def test_run_two_alternation_starts_fresh_at_stand_7(app, client):
         (hn, comps, stands)
         for hn, comps, stands in layout[-2:]
     ]
-    assert [stands[comps[0]] for _, comps, stands in run2] == [7, 8], (
-        f"run 2 solos must restart alternation at 7: {run2}"
+    assert [stands[comps[0]] for _, comps, stands in run2] == [1, 2], (
+        f"run 2 solos must restart alternation at 1: {run2}"
     )
 
 
@@ -946,8 +944,8 @@ def test_completed_heats_keep_their_recorded_stands(app, client):
 
     Heats 1 and 2 are marked completed where they sit (both solos on stand
     8, the race-day layout). After the scratch: 1 and 2 untouched on 8, and
-    the counter they consumed (two flips from 7) leaves the pending solos
-    starting back at 7.
+    the counter they consumed (two flips from 1) leaves the pending solos
+    starting back at 1.
     """
     from database import db
     from models.heat import Heat
@@ -967,14 +965,14 @@ def test_completed_heats_keep_their_recorded_stands(app, client):
         assert by_heat[hn][1] == {comp_id: 8}, (
             f"completed heat {hn} was rewritten: {by_heat[hn][1]}"
         )
-    # Two completed solos consumed 7 then 8; pending solos resume at 7.
-    expected = {3: 7, 4: 8, 5: 7, 6: 8}
+    # Two completed solos consumed 1 then 2; pending solos resume at 1.
+    expected = {3: 1, 4: 2, 5: 1, 6: 2}
     for hn, stand in expected.items():
         comp_id = SS_M_SOLOS_BEFORE[hn]
         assert by_heat[hn][1] == {comp_id: stand}, (
             f"pending heat {hn}: expected stand {stand}, got {by_heat[hn][1]}"
         )
-    assert by_heat[7][1] == {SS_SURVIVOR_ID: 7}
+    assert by_heat[7][1] == {SS_SURVIVOR_ID: 1}
 
 
 # ===========================================================================

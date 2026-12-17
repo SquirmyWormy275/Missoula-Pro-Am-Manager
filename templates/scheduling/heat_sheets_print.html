@@ -279,8 +279,12 @@
         <div class="no-print alert alert-warning py-2 px-3 mb-2" style="font-size:0.82rem;">
             <i class="bi bi-exclamation-triangle-fill me-1"></i>
             <strong>{{ fd.stand_conflicts|length }} stand conflict{{ 's' if fd.stand_conflicts|length != 1 else '' }}</strong>
-            — Cookie Stack and Standing Block appear within {{ stand_conflict_gap }} heats of each other.
-            <a href="{{ url_for('scheduling.event_list', tournament_id=tournament.id) }}" class="ms-2 alert-link">Rebuild flights</a> to auto-resolve.
+            {% for item in fd.stand_conflicts %}
+            <div>{{ item.types[0] }} (Flight {{ item.first }}) and {{ item.types[1] }}
+                are {{ item.gap }} positions apart. Allow {{ stand_conflict_gap }}.</div>
+            {% endfor %}
+            <a href="{{ url_for('scheduling.event_list', tournament_id=tournament.id) }}"
+               class="alert-link">Review the running order</a> before printing.
         </div>
         {% endif %}
 
@@ -309,7 +313,7 @@
                         {% for comp in row.competitors %}
                             {% set sn = comp.stand | string | int if comp.stand else 0 %}
                             <tr>
-                                <td class="td-stand stand-{{ sn }}">{{ comp.stand if comp.stand else '?' }}</td>
+                                <td class="td-stand stand-{{ sn }}">{{ comp.label if comp.stand else '?' }}</td>
                                 <td{% if comp.status in ('scratched', 'dnf', 'dq') %} style="text-decoration:line-through; opacity:0.5;"{% endif %}>{{ comp.name }}{% if comp.status == 'scratched' %} <small>(SCR)</small>{% elif comp.status == 'dnf' %} <small>(DNF)</small>{% elif comp.status == 'dq' %} <small>(DQ)</small>{% endif %}</td>
                             </tr>
                         {% else %}
@@ -347,7 +351,7 @@
                     {% for comp in row.competitors %}
                         {% set sn = comp.stand | string | int if comp.stand else 0 %}
                         <tr>
-                            <td class="td-stand stand-{{ sn }}">{{ comp.stand if comp.stand else '?' }}</td>
+                            <td class="td-stand stand-{{ sn }}">{{ comp.label if comp.stand else '?' }}</td>
                             <td{% if comp.status in ('scratched', 'dnf', 'dq') %} style="text-decoration:line-through; opacity:0.5;"{% endif %}>{{ comp.name }}{% if comp.status == 'scratched' %} <small>(SCR)</small>{% elif comp.status == 'dnf' %} <small>(DNF)</small>{% elif comp.status == 'dq' %} <small>(DQ)</small>{% endif %}</td>
                         </tr>
                     {% else %}
@@ -369,9 +373,10 @@
     ══════════════════════════════════════════════════════════════════ #}
     {% if no_flight_heats %}
     {% for ed in no_flight_heats %}
+    {% set division = 'college' if ed.event.event_type == 'college' else 'pro' %}
 
-    <div class="section-banner college">
-        <i class="bi bi-mortarboard"></i>
+    <div class="section-banner {{ 'college' if division == 'college' else 'flight' }}">
+        <i class="bi {{ 'bi-mortarboard' if division == 'college' else 'bi-trophy' }}"></i>
         {{ ed.event.display_name }}
     </div>
 
@@ -380,10 +385,10 @@
         {% for row in ed.heats %}
         <div class="col-md-4 col-lg-3 mb-0">
             <div class="heat-card">
-                <div class="heat-card-head head-college">
+                <div class="heat-card-head head-{{ division }}">
                     <div style="flex:1;">
                         <div class="heat-card-event">
-                            <span class="event-type-badge college">COLLEGE</span>{{ ed.event.display_name }}
+                            <span class="event-type-badge {{ division }}">{{ division|upper }}</span>{{ ed.event.display_name }}
                         </div>
                         <div class="heat-card-sub">
                             Heat {{ row.heat.heat_number }}
@@ -397,7 +402,7 @@
                     {% for comp in row.competitors %}
                         {% set sn = comp.stand | string | int if comp.stand else 0 %}
                         <tr>
-                            <td class="td-stand stand-{{ sn }}">{{ comp.stand if comp.stand else '?' }}</td>
+                            <td class="td-stand stand-{{ sn }}">{{ comp.label if comp.stand else '?' }}</td>
                             <td{% if comp.status in ('scratched', 'dnf', 'dq') %} style="text-decoration:line-through; opacity:0.5;"{% endif %}>{{ comp.name }}{% if comp.status == 'scratched' %} <small>(SCR)</small>{% elif comp.status == 'dnf' %} <small>(DNF)</small>{% elif comp.status == 'dq' %} <small>(DQ)</small>{% endif %}</td>
                         </tr>
                     {% else %}
@@ -414,10 +419,10 @@
     <div class="coll-grid d-none d-print-block">
         {% for row in ed.heats %}
         <div class="heat-card">
-            <div class="heat-card-head head-college">
+            <div class="heat-card-head head-{{ division }}">
                 <div style="flex:1;">
                     <div class="heat-card-event">
-                        <span class="event-type-badge college">COLLEGE</span>{{ ed.event.display_name }}
+                        <span class="event-type-badge {{ division }}">{{ division|upper }}</span>{{ ed.event.display_name }}
                     </div>
                     <div class="heat-card-sub">
                         Heat {{ row.heat.heat_number }}
@@ -431,7 +436,7 @@
                 {% for comp in row.competitors %}
                     {% set sn = comp.stand | string | int if comp.stand else 0 %}
                     <tr>
-                        <td class="td-stand stand-{{ sn }}">{{ comp.stand if comp.stand else '?' }}</td>
+                        <td class="td-stand stand-{{ sn }}">{{ comp.label if comp.stand else '?' }}</td>
                         <td>{{ comp.name }}</td>
                     </tr>
                 {% else %}

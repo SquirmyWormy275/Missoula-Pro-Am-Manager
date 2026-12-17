@@ -1409,7 +1409,7 @@ class TestStockSawRebalanceAfterCascadeScratch:
 
     V2.14.13 wired rebalance into `routes/scheduling/heats.scratch_competitor`
     but NOT into this cascade service. This guard ensures the cascade path
-    also re-alternates 7/8 across surviving solos.
+    also re-alternates 1/2 across surviving solos.
     """
 
     def _seed_stock_saw_with_pair_heats(self, app, num_pairs=6):
@@ -1513,7 +1513,7 @@ class TestStockSawRebalanceAfterCascadeScratch:
     def test_cascade_scratch_triggers_stock_saw_rebalance(self, app):
         """Exact race-day reproduction: six pair heats all with stands [7, 8];
         scratch the stand-7 seat of every heat via execute_cascade; assert
-        surviving solos alternate 7, 8, 7, 8, 7, 8 across heats 1-6.
+        surviving solos alternate 1, 2, 1, 2, 1, 2 across heats 1-6.
         Without the rebalance hook, all six survivors stay on stand 8."""
         from database import db
         from models.heat import Heat
@@ -1557,8 +1557,8 @@ class TestStockSawRebalanceAfterCascadeScratch:
                     f"solos {i} and {i+1} on same stand {solo_stands[i]}; "
                     f"full list: {solo_stands}"
                 )
-            # Only stands 7 and 8 allowed.
-            assert set(solo_stands) <= {7, 8}
+            # Only stands 1 and 2 allowed.
+            assert solo_stands == [1, 2, 1, 2, 1, 2]
 
     def test_cascade_scratch_unrelated_event_untouched(self, app):
         """Rebalance must be scoped — scratching a competitor from a non-Stock

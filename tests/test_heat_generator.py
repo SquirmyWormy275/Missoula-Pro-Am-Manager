@@ -310,10 +310,10 @@ class TestStandNumbersForEvent:
         numbers = _stand_numbers_for_event(ev, 4, {})
         assert numbers == [1, 2, 3, 4]
 
-    def test_college_stock_saw_uses_stands_7_and_8(self):
+    def test_college_stock_saw_uses_stands_1_and_2(self):
         ev = _event(name='Stock Saw', event_type='college', stand_type='stock_saw')
         numbers = _stand_numbers_for_event(ev, 2, {})
-        assert numbers == [7, 8]
+        assert numbers == [1, 2]
 
     def test_specific_stands_from_config(self):
         ev = _event(name='Hot Saw', event_type='pro', stand_type='hot_saw')
@@ -327,13 +327,13 @@ class TestStandNumbersForEvent:
         numbers = _stand_numbers_for_event(ev, 2, stand_config)
         assert numbers == [1, 2]
 
-    def test_pro_stock_saw_uses_stands_7_and_8(self):
-        # DOMAIN_CONTRACT (2026-04-27): ALL Stock Saw runs on stands 7-8.
+    def test_pro_stock_saw_uses_stands_1_and_2(self):
+        # Both divisions use the owner's field layout, even with a stale override.
         # Pro events override the stand_config specific_stands too.
         ev = _event(name='Stock Saw', event_type='pro', stand_type='stock_saw')
         stand_config = {'specific_stands': [7, 8]}
         numbers = _stand_numbers_for_event(ev, 2, stand_config)
-        assert numbers == [7, 8]
+        assert numbers == [1, 2]
 
 
 # ---------------------------------------------------------------------------

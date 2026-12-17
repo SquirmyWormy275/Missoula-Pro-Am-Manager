@@ -16,7 +16,7 @@ Event categories:
   'jack_jill'       — Jack & Jill Sawing (mixed-gender partnered)
 
 Competitors with no rank record for a category are treated as unranked and
-placed after all ranked competitors before the snake draft begins.
+placed after the ranked entries. Nearby ranks share heats where the field permits.
 """
 # Re-export constants from the canonical location so existing imports from this module
 # continue to work while routes/services can also import directly from config.

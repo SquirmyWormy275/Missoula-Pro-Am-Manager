@@ -773,6 +773,61 @@ def parse_gear_sharing_details(
     return parsed, warnings
 
 
+def event_gear_conflicts(event, roster, all_events) -> dict[int, set[int]]:
+    """Index each declared item once, across the relevant gear family.
+
+    A declaration listing multiple names represents one shared item. Two
+    borrowers who both name the same lender also need separate heats. Explicit
+    group names distinguish multiple items at one school. USING confirms
+    partners and never creates a resource conflict between separate teams.
+    Caller supplies a single active division, independent of raw id overlap.
+    """
+    from collections import defaultdict
+
+    if is_no_constraint_event(event):
+        return {}
+    relevant = [event, *get_family_events(event, all_events)]
+    by_name = defaultdict(set)
+    items = defaultdict(set)
+    links = defaultdict(set)
+    for person in roster:
+        by_name[normalize_person_name(person.name)].add(person.id)
+    for person in roster:
+        sharing = person.get_gear_sharing()
+        if not isinstance(sharing, dict):
+            continue
+        for key, value in sharing.items():
+            if is_using_value(value) or not any(event_matches_gear_key(e, key) for e in relevant):
+                continue
+            token = str(value or '').strip().casefold()
+            if token.startswith('group:'):
+                items['group', token[6:].strip()].add(person.id)
+                continue
+            for partner in gear_partner_names(value):
+                for other_id in by_name.get(normalize_person_name(partner), ()):
+                    links[person.id].add(other_id)
+                    links[other_id].add(person.id)
+
+    # The gear report already treats linked borrowers in one family as a
+    # connected group. A chain A–B–C–D needs four heats, including A and D.
+    # Do not coalesce two separately named items at the same school.
+    while links:
+        cid, pending = links.popitem()
+        members = {cid}
+        while pending:
+            other = pending.pop()
+            if other not in members:
+                members.add(other)
+                pending.update(links.pop(other, ()))
+        items['person', cid] = members
+
+    conflicts = defaultdict(set)
+    for members in items.values():
+        for cid in members:
+            conflicts[cid].update(members - {cid})
+    return dict(conflicts)
+
+
 def competitors_share_gear_for_event(comp1_name: str, comp1_gear: dict, comp2_name: str, comp2_gear: dict, event, all_events=None) -> bool:
     """Check if two competitors have a gear-sharing conflict for the given event.
 
@@ -803,6 +858,19 @@ def competitors_share_gear_for_event(comp1_name: str, comp1_gear: dict, comp2_na
     if event is not None and all_events is not None:
         events_to_check.extend(get_family_events(event, all_events))
 
+    # A named equipment group is one physical item, also when its users
+    # declared it under different events in the same gear family.
+    def group_tokens(sharing):
+        return {
+            str(value).strip().casefold()
+            for key, value in sharing.items()
+            if str(value).strip().casefold().startswith('group:')
+            and any(event_matches_gear_key(candidate, key) for candidate in events_to_check)
+        }
+
+    if group_tokens(sharing1) & group_tokens(sharing2):
+        return True
+
     for check_event in events_to_check:
         for key1, value1 in sharing1.items():
             if not event_matches_gear_key(check_event, key1):
@@ -814,12 +882,6 @@ def competitors_share_gear_for_event(comp1_name: str, comp1_gear: dict, comp2_na
                 continue
             if any(normalize_person_name(name) == name2 for name in partner_names1):
                 return True
-            if str(value1 or '').strip().startswith('group:'):
-                for key2, value2 in sharing2.items():
-                    if is_using_value(value2):
-                        continue
-                    if event_matches_gear_key(check_event, key2) and str(value2 or '').strip() == str(value1 or '').strip():
-                        return True
 
         for key2, value2 in sharing2.items():
             if not event_matches_gear_key(check_event, key2):
@@ -1329,7 +1391,6 @@ def build_gear_conflict_pairs(tournament) -> dict[int, set[int]]:
         Dict mapping each pro competitor ID to the set of all competitor IDs
         they share gear with.
     """
-    import config
     from models import Event
     from models.competitor import ProCompetitor
 
@@ -1392,57 +1453,9 @@ def build_gear_conflict_pairs(tournament) -> dict[int, set[int]]:
                         conflicts.setdefault(comp.id, set()).add(partner_comp.id)
                         conflicts.setdefault(partner_comp.id, set()).add(comp.id)
 
-    # Cascade pass — ensures pairs that share gear in any cascade family
-    # (e.g. the chopping family: springboard / underhand / standing block)
-    # are paired in the conflict dict regardless of which event they declared
-    # the share on.  The dict is event-blind, so the existing pass already
-    # mirrors most cases; this pass uses the canonical config.GEAR_FAMILIES
-    # taxonomy as the source of truth and catches any pair that the literal
-    # name-match loop above missed (e.g. a comp with one declaration only
-    # whose declared key resolves to a cascade-family event id)
-    # — gear audit fix G6 — 2026-04-07.
-    cascade_stand_types: set[str] = set()
-    for fam in config.GEAR_FAMILIES.values():
-        if fam.get('cascade'):
-            cascade_stand_types.update(fam.get('stand_types', set()))
-
-    if cascade_stand_types:
-        try:
-            tournament_events = Event.query.filter_by(tournament_id=tournament.id).all()
-        except Exception:
-            tournament_events = []
-        cascade_event_ids: set[str] = {
-            str(ev.id) for ev in tournament_events
-            if str(getattr(ev, 'stand_type', '') or '').strip().lower() in cascade_stand_types
-        }
-
-        for comp in pro_comps:
-            gear = comp.get_gear_sharing()
-            if not isinstance(gear, dict):
-                continue
-            declares_cascade = False
-            for key in gear.keys():
-                key_str = str(key or '').strip()
-                if key_str in cascade_event_ids:
-                    declares_cascade = True
-                    break
-                # Category keys for cascade families also count.
-                if key_str in {'category:crosscut', 'category:springboard'}:
-                    declares_cascade = True
-                    break
-            if not declares_cascade:
-                continue
-            for raw_partner in gear.values():
-                if is_using_value(raw_partner):
-                    continue  # USING is partnered confirmation, not a constraint
-                pt = str(raw_partner or '').strip()
-                if not pt or pt.startswith('group:'):
-                    continue
-                for partner_name in gear_partner_names(pt):
-                    partner_comp = pro_by_norm.get(normalize_person_name(partner_name))
-                    if partner_comp and partner_comp.id != comp.id:
-                        conflicts.setdefault(comp.id, set()).add(partner_comp.id)
-                        conflicts.setdefault(partner_comp.id, set()).add(comp.id)
+    for event in pro_events:
+        for cid, others in event_gear_conflicts(event, pro_comps, pro_events).items():
+            conflicts.setdefault(cid, set()).update(others)
 
     return conflicts
 
@@ -1556,6 +1569,20 @@ def _aggregate_gear_groups(pro_pairs, pro_comps, all_events):
     return groups
 
 
+def heat_gear_conflicts(heat, conflicts):
+    """Yield gear conflicts across stand units, never within a saw pair."""
+    from itertools import combinations
+
+    positions = heat.get_stand_assignments()
+    for left, right in combinations(heat.get_competitors(), 2):
+        if right not in conflicts.get(left, ()):
+            continue
+        stand = positions.get(str(left))
+        if heat.event.is_partnered and stand and stand == positions.get(str(right)):
+            continue
+        yield left, right
+
+
 def build_gear_report(tournament) -> dict:
     """
     Build a comprehensive gear-sharing audit for a tournament.
@@ -1586,7 +1613,6 @@ def build_gear_report(tournament) -> dict:
     event_display_college = {str(e.id): e.display_name for e in college_events}
 
     pro_by_norm = {normalize_person_name(c.name): c for c in pro_comps}
-    comp_gear_by_id = {c.id: c.get_gear_sharing() for c in pro_comps}
 
     # Friendly fallback labels for category keys when no events match.
     _CATEGORY_LABELS = {
@@ -1690,30 +1716,24 @@ def build_gear_report(tournament) -> dict:
     pro_conflicts = []
     conflict_pair_ids: set = set()
 
+    by_id = {person.id: person for person in pro_comps}
     for event in pro_events:
-        heats = event.heats.filter(Heat.status != 'completed').all()
-        for heat in heats:
-            comp_ids = heat.get_competitors()
-            heat_comps = [c for c in pro_comps if c.id in comp_ids]
-            for i, c1 in enumerate(heat_comps):
-                for c2 in heat_comps[i + 1:]:
-                    if competitors_share_gear_for_event(
-                        c1.name, comp_gear_by_id.get(c1.id, {}),
-                        c2.name, comp_gear_by_id.get(c2.id, {}),
-                        event,
-                        all_events=pro_events,
-                    ):
-                        pro_conflicts.append({
-                            'event': event,
-                            'heat': heat,
-                            'comp_a': c1,
-                            'comp_b': c2,
-                            'suggestions': [
-                                f'Move {c2.name} to a different heat via the Heats page',
-                                'Use Sync Heat Conflicts to auto-resolve',
-                            ],
-                        })
-                        conflict_pair_ids.add((min(c1.id, c2.id), max(c1.id, c2.id)))
+        conflicts = event_gear_conflicts(event, pro_comps, pro_events)
+        if not conflicts:
+            continue
+        for heat in event.heats.filter(Heat.status != 'completed').all():
+            for left, right in heat_gear_conflicts(heat, conflicts):
+                pro_conflicts.append({
+                    'event': event,
+                    'heat': heat,
+                    'comp_a': by_id[left],
+                    'comp_b': by_id[right],
+                    'suggestions': [
+                        f'Move {by_id[right].name} to a different heat via the Heats page',
+                        'Use Sync Heat Conflicts to auto-resolve',
+                    ],
+                })
+                conflict_pair_ids.add((min(left, right), max(left, right)))
 
     for pair in pro_pairs:
         pk = (min(pair['comp_a'].id, pair['comp_b'].id), max(pair['comp_a'].id, pair['comp_b'].id))
@@ -1867,22 +1887,21 @@ def parse_all_gear_details(tournament) -> dict:
 
 def fix_heat_gear_conflicts(tournament) -> dict:
     """
-    Detect gear-sharing conflicts in existing pending/in-progress heats and
-    attempt to resolve each by moving one competitor to a compatible heat in
-    the same event run.
+    Move whole stand units out of conflicts in pending professional heats.
 
-    Only touches heats that are not yet completed.
-    Caller is responsible for db.session.commit().
-    Returns: {fixed: int, failed: list[dict]}
+    Every move removes at least one conflict and introduces none. Keep the
+    same event and run. Leave an unresolved item for the judge when no
+    compatible destination exists. The caller owns the transaction.
     """
-    import config
+    from collections import defaultdict
+
     from database import db
     from models import Event, Flight, Heat
     from models.competitor import ProCompetitor
     from services.heat_generator import (
-        LH_SPRINGBOARD_STAND,
-        _effective_heat_capacity,
-        _stand_numbers_for_event,
+        HeatGenerationSafetyError,
+        _get_partner_name_for_event,
+        plan_target_stands,
     )
 
     active_flight = (
@@ -1905,233 +1924,91 @@ def fix_heat_gear_conflicts(tournament) -> dict:
         tournament_id=tournament.id, status='active'
     ).all()
     comp_by_id = {c.id: c for c in pro_comps}
-    comp_gear_by_id = {c.id: c.get_gear_sharing() for c in pro_comps}
 
     fixed = 0
     failed = []
+    saw_changed = False
+
+    def moving_unit(source, mover):
+        if not source.event.is_partnered:
+            return [mover]
+        stands = source.get_stand_assignments()
+        stand = stands.get(str(mover))
+        unit = [cid for cid in source.get_competitors() if stands.get(str(cid)) == stand]
+        if not stand or len(unit) != 2 or any(cid not in comp_by_id for cid in unit):
+            return []
+        # A shared stand alone cannot prove a confirmed partnership.
+        for cid, other in (unit, unit[::-1]):
+            declared = _get_partner_name_for_event(comp_by_id[cid], source.event)
+            if normalize_person_name(declared) != normalize_person_name(comp_by_id[other].name):
+                return []
+        return unit
 
     all_pro_events = Event.query.filter_by(tournament_id=tournament.id, event_type='pro').all()
     for event in all_pro_events:
-        heats = event.heats.filter(
-            Heat.status != 'completed'
-        ).order_by(Heat.run_number, Heat.heat_number).all()
-        if not heats:
+        conflicts = event_gear_conflicts(event, pro_comps, all_pro_events)
+        if not conflicts:
             continue
+        heats = event.heats.order_by(Heat.run_number, Heat.heat_number).all()
+        by_run = defaultdict(list)
+        for heat in heats:
+            if heat.status == 'pending':
+                by_run[heat.run_number].append(heat)
 
-        stand_config = config.STAND_CONFIGS.get(event.stand_type, {})
-        max_per_heat = (
-            event.max_stands
-            if event.max_stands is not None
-            else stand_config.get('total', 4)
-        )
-        stand_numbers = _stand_numbers_for_event(event, max_per_heat, stand_config)
-        max_per_heat = _effective_heat_capacity(event, max_per_heat, stand_numbers)
-        all_event_heats = event.heats.all()
-
-        def available_stand(mover, target_heat):
-            assignments = target_heat.get_stand_assignments()
-            used = {int(value) for value in assignments.values()
-                    if str(value).lstrip('-').isdigit()}
-            available = [stand for stand in stand_numbers if stand not in used]
-            if event.stand_type == 'springboard':
-                target_has_left_handed = any(
-                    comp_by_id[cid].is_left_handed_springboard
-                    for cid in target_heat.get_competitors() if cid in comp_by_id
-                )
-                if mover.is_left_handed_springboard:
-                    if target_has_left_handed:
-                        return None
-                    available = [stand for stand in available if stand == LH_SPRINGBOARD_STAND]
-                elif target_has_left_handed:
-                    available = [stand for stand in available if stand != LH_SPRINGBOARD_STAND]
-            if event.requires_dual_runs:
-                other_run_stands = {
-                    other.get_stand_assignments().get(str(mover.id))
-                    for other in all_event_heats
-                    if other.run_number != target_heat.run_number
-                    and mover.id in other.get_competitors()
-                }
-                available = [stand for stand in available if stand not in other_run_stands]
-            return available[0] if available else None
-
-        # Group heats by run_number so a move stays within the same run.
-        by_run: dict[int, list] = {}
-        for h in heats:
-            by_run.setdefault(h.run_number or 1, []).append(h)
-
-        for run_heats in by_run.values():
-            # Multi-pass: keep iterating until no more fixes are possible.
-            for _pass in range(len(run_heats) * len(run_heats) + 1):
-                made_fix_this_pass = False
-
-                for heat in run_heats:
-                    comp_ids = heat.get_competitors()
-                    heat_comps = [comp_by_id[cid] for cid in comp_ids if cid in comp_by_id]
-
-                    # Find the first gear conflict in this heat.
-                    conflict_pair = None
-                    for i, c1 in enumerate(heat_comps):
-                        for c2 in heat_comps[i + 1:]:
-                            if competitors_share_gear_for_event(
-                                c1.name, comp_gear_by_id.get(c1.id, {}),
-                                c2.name, comp_gear_by_id.get(c2.id, {}),
-                                event,
-                                all_events=all_pro_events,
-                            ):
-                                conflict_pair = (c1, c2)
-                                break
-                        if conflict_pair:
-                            break
-
-                    if not conflict_pair:
-                        continue
-
-                    mover = conflict_pair[1]
-
-                    # Score all candidate target heats; pick the best.
-                    # Score = remaining capacity - (new conflicts mover would create).
-                    # Only heats with score >= 0 (capacity available, no new conflicts) qualify.
-                    best_target = None
-                    best_stand = None
-                    best_score = -1
-
-                    for target_heat in run_heats:
-                        if target_heat.id == heat.id:
+        for run, candidates in by_run.items():
+            occupied_elsewhere = {
+                (cid, h.get_stand_assignments().get(str(cid)))
+                for h in heats if h.run_number != run for cid in h.get_competitors()
+            } if event.requires_dual_runs else set()
+            for source in candidates:
+                # A destination is checked against the entire incoming pair.
+                # Re-scan after a move in case one item had several borrowers.
+                while True:
+                    for _, mover in heat_gear_conflicts(source, conflicts):
+                        unit = moving_unit(source, mover)
+                        if not unit:
                             continue
-                        target_ids = target_heat.get_competitors()
-                        if len(target_ids) >= max_per_heat:
-                            continue
-                        target_comps = [comp_by_id[cid] for cid in target_ids if cid in comp_by_id]
-                        new_conflicts = sum(
-                            1 for tc in target_comps
-                            if competitors_share_gear_for_event(
-                                mover.name, comp_gear_by_id.get(mover.id, {}),
-                                tc.name, comp_gear_by_id.get(tc.id, {}),
-                                event,
-                                all_events=all_pro_events,
-                            )
-                        )
-                        if new_conflicts > 0:
-                            continue
-                        target_stand = available_stand(mover, target_heat)
-                        if target_stand is None:
-                            continue
-                        score = max_per_heat - len(target_ids)
-                        if score > best_score:
-                            best_score = score
-                            best_target = target_heat
-                            best_stand = target_stand
-
-                    if best_target is None:
-                        # No valid target — record diagnostic info for suggestions.
-                        reasons = []
-                        full_count = 0
-                        conflict_count = 0
-                        stand_count = 0
-                        for th in run_heats:
-                            if th.id == heat.id:
+                        for target in sorted(candidates, key=lambda h: len(h.get_competitors())):
+                            if source.id == target.id:
                                 continue
-                            t_ids = th.get_competitors()
-                            if len(t_ids) >= max_per_heat:
-                                full_count += 1
-                            else:
-                                t_comps = [comp_by_id[cid] for cid in t_ids if cid in comp_by_id]
-                                nc = sum(
-                                    1 for tc in t_comps
-                                    if competitors_share_gear_for_event(
-                                        mover.name, comp_gear_by_id.get(mover.id, {}),
-                                        tc.name, comp_gear_by_id.get(tc.id, {}),
-                                        event,
-                                        all_events=all_pro_events,
-                                    )
-                                )
-                                if nc > 0:
-                                    conflict_count += 1
-                                elif available_stand(mover, th) is None:
-                                    stand_count += 1
-                        if full_count > 0:
-                            reasons.append(f'{full_count} heat(s) at capacity ({max_per_heat})')
-                        if conflict_count > 0:
-                            reasons.append(f'{conflict_count} heat(s) would create new conflicts')
-                        if stand_count > 0:
-                            reasons.append(f'{stand_count} heat(s) have no legal stand available')
-                        # Stash suggestions for the post-scan recording phase.
-                        if not hasattr(heat, '_failed_suggestions'):
-                            heat._failed_suggestions = {}
-                        heat._failed_suggestions[(mover.id, conflict_pair[0].id)] = reasons
-                        continue
-
-                    target_ids = best_target.get_competitors()
-
-                    # Remove mover from source heat.  One roster write per
-                    # heat, membership and stands together, rather than a
-                    # `set_competitors`, a raw JSON stand write and a
-                    # `sync_assignments` per side.  The two heats cannot
-                    # collide with each other: the unique constraint is on
-                    # (heat_id, uid), so the source losing the mover and the
-                    # target gaining him are independent.
-                    src_assignments = heat.get_stand_assignments()
-                    src_assignments.pop(str(mover.id), None)
-                    heat.set_roster(
-                        'pro', [cid for cid in comp_ids if cid != mover.id],
-                        src_assignments,
-                    )
-
-                    # Add mover to target heat.
-                    tgt_assignments = best_target.get_stand_assignments()
-                    tgt_assignments[str(mover.id)] = best_stand
-                    best_target.set_roster(
-                        'pro', target_ids + [mover.id], tgt_assignments,
-                    )
-
-                    db.session.flush()
-
-                    fixed += 1
-                    made_fix_this_pass = True
-                    break  # Restart full scan after each move.
-
-                if not made_fix_this_pass:
-                    break  # No more fixes possible for this run.
-
-            # Record any remaining un-fixable conflicts with resolution suggestions.
-            for heat in run_heats:
-                comp_ids = heat.get_competitors()
-                heat_comps = [comp_by_id[cid] for cid in comp_ids if cid in comp_by_id]
-                fail_hints = getattr(heat, '_failed_suggestions', {})
-                for i, c1 in enumerate(heat_comps):
-                    for c2 in heat_comps[i + 1:]:
-                        if competitors_share_gear_for_event(
-                            c1.name, comp_gear_by_id.get(c1.id, {}),
-                            c2.name, comp_gear_by_id.get(c2.id, {}),
-                            event,
-                            all_events=all_pro_events,
-                        ):
-                            reasons = (fail_hints.get((c2.id, c1.id))
-                                       or fail_hints.get((c1.id, c2.id))
-                                       or [])
-                            suggestions = []
-                            if any('capacity' in r for r in reasons):
-                                suggestions.append(
-                                    f'Increase max competitors per heat for {event.display_name} '
-                                    f'(currently {max_per_heat})'
-                                )
-                            if any('new conflicts' in r for r in reasons):
-                                suggestions.append(
-                                    'Remove another gear conflict first so a swap target opens up'
-                                )
-                            suggestions.append(
-                                f'Manually move {c2.name} to a different heat on the Heats page'
+                            residents = target.get_competitors()
+                            if any(conflicts.get(cid, set()).intersection(residents) for cid in unit):
+                                continue
+                            try:
+                                planned = plan_target_stands(event, target, unit)
+                            except HeatGenerationSafetyError:
+                                continue
+                            if any((cid, planned[str(cid)]) in occupied_elsewhere for cid in unit):
+                                continue
+                            stands = source.get_stand_assignments()
+                            for cid in unit:
+                                stands.pop(str(cid), None)
+                            source.set_roster(
+                                'pro', [c for c in source.get_competitors() if c not in unit], stands,
                             )
-                            suggestions.append(
-                                f'Add a new heat to {event.display_name} to create capacity'
-                            )
-                            failed.append({
-                                'event': event.display_name,
-                                'heat': heat.heat_number,
-                                'comp_a': c1.name,
-                                'comp_b': c2.name,
-                                'reasons': reasons,
-                                'suggestions': suggestions,
-                            })
+                            target.set_roster('pro', residents + unit, planned)
+                            db.session.flush()
+                            fixed += 1
+                            saw_changed |= event.stand_type == 'saw_hand'
+                            break
+                        else:
+                            continue
+                        break
+                    else:
+                        break
 
+            for heat in candidates:
+                for first, second in heat_gear_conflicts(heat, conflicts):
+                    failed.append({
+                        'event': event.display_name,
+                        'heat': heat.heat_number,
+                        'comp_a': comp_by_id[first].name,
+                        'comp_b': comp_by_id[second].name,
+                        'reasons': ['No compatible pending stand for the entire entry.'],
+                        'suggestions': ['Check partners and add a heat or move an entry manually.'],
+                    })
+
+    if saw_changed:
+        from services.saw_block_assignment import assign_saw_blocks
+        assign_saw_blocks(tournament, commit=False)
     return {'fixed': fixed, 'failed': failed}

@@ -11,7 +11,7 @@ This module is the single source of truth for:
 
 Tiebreak rules (applied inside _calculate_positions):
   1. Default      — combined sum of run1 + run2 (lowest sum wins for time, highest for score)
-  2. Hard-Hit     — primary: hits (highest_wins); tiebreak: tiebreak_value time (lowest_wins)
+  2. Hard-Hit     — fewest cuts wins, then the fastest elapsed time
   3. Axe Throw    — primary: cumulative score (highest_wins); tie → throwoff_pending = True;
                     judge enters throw-off positions via record_throwoff_result()
 

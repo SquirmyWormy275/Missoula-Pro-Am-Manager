@@ -119,7 +119,33 @@
                             <td>{{ issue.title }}</td>
                             <td>
                                 {{ issue.detail }}
-                                {% if issue.code == 'gear_details_not_parsed' %}
+                                {% if issue.code in ('consecutive_starts', 'short_rest') %}
+                                <details class="mt-2">
+                                    <summary class="fw-semibold">Show athletes and heats</summary>
+                                    <p class="small text-muted mb-1 mt-2">
+                                        Gaps count positions in the Saturday order. Adjacent heats have a gap of one.
+                                    </p>
+                                    <ol class="mb-0 ps-3">
+                                        {% for start in issue.starts %}
+                                        <li class="mb-2">
+                                            <strong>{{ start.name }}</strong> ({{ start.competitor_type|title }})
+                                            · Gap {{ start.gap }}, target {{ start.minimum }}
+                                            <br>{{ start.first }}
+                                            <br>{{ start.second }}
+                                        </li>
+                                        {% endfor %}
+                                    </ol>
+                                </details>
+                                {% elif issue.code == 'invalid_heat_layout' and issue.heats|length > 5 %}
+                                <details class="mt-2">
+                                    <summary class="fw-semibold">Show remaining heat corrections</summary>
+                                    <ul class="mb-0 ps-3">
+                                        {% for item in issue.heats[5:] %}
+                                        <li>{{ item.detail }}</li>
+                                        {% endfor %}
+                                    </ul>
+                                </details>
+                                {% elif issue.code == 'gear_details_not_parsed' %}
                                 <br>
                                 <a href="{{ url_for('registration.pro_gear_parse_review', tournament_id=tournament.id) }}"
                                    class="btn btn-outline-info btn-sm mt-1">
