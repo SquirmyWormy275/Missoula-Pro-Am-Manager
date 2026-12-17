@@ -1600,6 +1600,7 @@ def _aggregate_gear_groups(pro_pairs, pro_comps):
                 'heat_conflict': has_conflict,
                 'has_unconfirmed': has_unconfirmed,
                 'member_count': len(members),
+                'edit_pair': component_pairs[0] if len(members) == 2 and len(event_keys) == 1 else None,
             })
 
     # Sort: largest groups first, then alphabetically by first member name.
@@ -1863,13 +1864,14 @@ def build_gear_report(tournament) -> dict:
             if not label:
                 ev = next((e for e in college_events if event_matches_gear_key(e, key)), None)
                 label = ev.display_name if ev else str(key)
-            college_constraints.append({
-                'competitor': comp,
-                'team_code': team_code,
-                'event_key': key,
-                'event_label': label,
-                'partner': str(partner or '').strip(),
-            })
+            for name in gear_partner_names(partner) or ['']:
+                college_constraints.append({
+                    'competitor': comp,
+                    'team_code': team_code,
+                    'event_key': key,
+                    'event_label': label,
+                    'partner': name,
+                })
 
     unconfirmed_count = sum(1 for p in pro_pairs if p['paired_by'] == 'inferred')
 

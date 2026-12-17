@@ -289,3 +289,56 @@ def test_report_groups_an_event_and_its_category_together(db_session, family, ca
     c.set_gear_sharing(category, b.name)
     report = build_gear_report(t)
     assert [g['member_count'] for g in report['pro_groups']] == [3]
+
+
+@pytest.mark.parametrize('division', ['pro', 'college'])
+@pytest.mark.parametrize('operation', ['update', 'update-ajax', 'remove'])
+def test_one_name_correction_preserves_the_other_borrowers(
+        db_session, auth_client, division, operation):
+    from services.gear_sharing import event_gear_conflicts
+
+    t, event, people = _saw_users(db_session, division)
+    owner, first, second, other = people
+    key = 'Single Buck'  # Existing records can use an event's name.
+    owner.set_gear_sharing(key, 'partners:' + first.name + '|Misspelled')
+    first.set_gear_sharing(key, owner.name)
+    db_session.commit()
+    manager = f'/registration/{t.id}/{division}/gear-sharing/'
+    response = auth_client.post(manager + operation, data={
+        'competitor_id': owner.id, 'event_key': key,
+        'original_partner': 'Misspelled', 'partner_name': second.name,
+    })
+    assert response.status_code == (200 if operation == 'update-ajax' else 302)
+    db_session.expire_all()
+    expected = {first.name} if operation == 'remove' else {first.name, second.name}
+    assert set(gear_partner_names(owner.get_gear_sharing()[key])) == expected
+    assert first.get_gear_sharing() == {key: owner.name}
+    assert other.get_gear_sharing() == {}
+    if operation != 'remove':
+        assert second.get_gear_sharing() == {key: owner.name}
+        assert second.id in event_gear_conflicts(event, people, [event])[first.id]
+        stale = auth_client.post(manager + 'update-ajax', data={
+            'competitor_id': owner.id, 'event_key': key,
+            'original_partner': 'Misspelled', 'partner_name': other.name,
+        })
+        assert stale.status_code == 400
+        assert set(gear_partner_names(owner.get_gear_sharing()[key])) == expected
+
+
+@pytest.mark.parametrize('suffix', ['update', 'update-ajax'])
+def test_correcting_a_partner_name_preserves_using(db_session, auth_client, suffix):
+    t = make_tournament(db_session)
+    event = make_event(db_session, t, 'Double Buck', stand_type='saw_hand', is_partnered=True)
+    a, b = [make_pro_competitor(db_session, t, name, events=[event.id]) for name in ['Saw A', 'Saw B']]
+    key = str(event.id)
+    a.set_gear_sharing(key, 'using:Misspelled')
+    db_session.commit()
+    result = auth_client.post(f'/registration/{t.id}/pro/gear-sharing/' + suffix, data={
+        'competitor_id': a.id, 'event_key': key,
+        'original_partner': 'Misspelled', 'partner_name': b.name,
+    })
+    assert result.status_code == (200 if suffix == 'update-ajax' else 302)
+    db_session.expire_all()
+    assert a.get_gear_sharing() == {key: 'using:' + b.name}
+    assert not b.get_gear_sharing()
+    assert auto_populate_partners_from_gear(t)['updated'] == 0

@@ -263,7 +263,7 @@
                         data-event-key="{{ entry.event_key }}"
                         data-comp-name="{{ entry.competitor.display_name|e }}">
                         <td><strong>{{ entry.competitor.display_name }}</strong></td>
-                        <td>{{ entry.event_label }}</td>
+                        <td>{{ entry.event_label }}{% if entry.is_using %} · USING{% endif %}</td>
                         <td class="partner-cell">
                             <span class="partner-display">
                                 {% if entry.partner_raw %}
@@ -305,6 +305,7 @@
                                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                     <input type="hidden" name="competitor_id" value="{{ entry.competitor.id }}">
                                     <input type="hidden" name="event_key" value="{{ entry.event_key }}">
+                                    <input type="hidden" name="original_partner" value="{{ entry.partner_raw }}">
                                     <button type="submit" class="btn btn-outline-danger">Remove</button>
                                 </form>
                             </div>
@@ -373,15 +374,15 @@
                                 {% endif %}
                             </td>
                             <td>
-                                {% if group.members|length == 2 and group.event_keys|length == 1 %}
+                                {% if group.edit_pair %}
                                 <div class="btn-group btn-group-sm">
                                     <button type="button" class="btn btn-outline-secondary btn-sm"
                                             data-bs-toggle="modal" data-bs-target="#editGearModal"
-                                            data-competitor-id="{{ group.members[0].id }}"
-                                            data-competitor-name="{{ group.members[0].name }}"
+                                            data-competitor-id="{{ group.edit_pair.comp_a.id }}"
+                                            data-competitor-name="{{ group.edit_pair.comp_a.name }}"
                                             data-event-key="{{ group.event_keys|list|first }}"
                                             data-event-label="{{ group.event_label }}"
-                                            data-partner="{{ group.members[1].name }}">
+                                            data-partner="{{ group.edit_pair.comp_b.name }}">
                                         Edit
                                     </button>
                                 </div>
@@ -623,7 +624,7 @@
                                 </span>
                                 <span class="college-partner-edit d-none">
                                     <input type="text" class="form-control form-control-sm college-partner-input"
-                                           value="{{ row.partner or '' }}" style="min-width:140px">
+                                           value="{{ row.partner or '' }}" list="collegeGearPeople" style="min-width:140px">
                                 </span>
                             </td>
                             <td>
@@ -647,6 +648,7 @@
                                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                         <input type="hidden" name="competitor_id" value="{{ row.competitor.id }}">
                                         <input type="hidden" name="event_key" value="{{ row.event_key }}">
+                                        <input type="hidden" name="original_partner" value="{{ row.partner }}">
                                         <button type="submit" class="btn btn-outline-danger btn-sm">Remove</button>
                                     </form>
                                 </div>
@@ -714,6 +716,7 @@
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="competitor_id" id="modalCompetitorId">
                 <input type="hidden" name="event_key" id="modalEventKey">
+                <input type="hidden" name="original_partner" id="modalOriginalPartner">
                 <div class="modal-header">
                     <h5 class="modal-title" id="editGearModalLabel">Edit Gear Sharing</h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
@@ -738,7 +741,7 @@
                             {% endfor %}
                         </datalist>
                         <div class="form-text">
-                            Leave blank to remove this entry. Reciprocal entry on the partner will also be written.
+                            Correct this name or leave it blank to remove it. Other borrowers keep their entries.
                         </div>
                     </div>
                 </div>
@@ -759,6 +762,7 @@
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="competitor_id" id="collegeModalCompId">
                 <input type="hidden" name="event_key" id="collegeModalEventKey">
+                <input type="hidden" name="original_partner" id="collegeModalOriginalPartner">
                 <div class="modal-header">
                     <h5 class="modal-title">Edit College Gear Entry</h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
@@ -776,9 +780,6 @@
                         <label class="form-label">Gear Partner Name</label>
                         <input type="text" class="form-control" name="partner_name"
                                id="collegeModalPartnerName" placeholder="Exact name as registered" list="collegeGearPeople" required>
-                        <datalist id="collegeGearPeople">
-                            {% for c in college_comps %}<option value="{{ c.name }}">{{ c.display_name }}</option>{% endfor %}
-                        </datalist>
                     </div>
                 </div>
                 <div class="modal-footer">
@@ -807,6 +808,7 @@
             document.getElementById('modalCompetitorName').textContent = btn.dataset.competitorName || '';
             document.getElementById('modalEventLabel').textContent = btn.dataset.eventLabel || '';
             document.getElementById('modalPartnerName').value = btn.dataset.partner || '';
+            document.getElementById('modalOriginalPartner').value = btn.dataset.partner || '';
         });
     }
 
@@ -821,197 +823,76 @@
             document.getElementById('collegeModalCompName').textContent = btn.dataset.competitorName || '';
             document.getElementById('collegeModalEventLabel').textContent = btn.dataset.eventLabel || '';
             document.getElementById('collegeModalPartnerName').value = btn.dataset.partner || '';
+            document.getElementById('collegeModalOriginalPartner').value = btn.dataset.partner || '';
         });
     }
 
     // -----------------------------------------------------------------------
-    // Inline AJAX editing for unresolved gear entries
-    // -----------------------------------------------------------------------
-    var CSRF_TOKEN = '{{ csrf_token() }}';
-    var UPDATE_AJAX_URL = '{{ url_for("registration.pro_gear_update_ajax", tournament_id=tournament.id) }}';
+    // One editor for both divisions. Reload after a save because one
+    // declaration can affect several rows, warnings and the conflict table.
+    const csrf = {{ csrf_token()|tojson }};
+    function attachGearEditor(tableId, prefix, url) {
+        const table = document.getElementById(tableId);
+        if (!table) return;
+        const buttons = '.btn-' + prefix + 'inline-';
+        const column = '.' + prefix;
+        const inputSelector = column + 'partner-input';
+        table.addEventListener('keydown', function (event) {
+            if (!event.target.matches(inputSelector)) return;
+            if (event.key !== 'Enter' && event.key !== 'Escape') return;
+            event.preventDefault();
+            const action = event.key === 'Enter' ? 'save' : 'cancel';
+            event.target.closest('tr').querySelector(buttons + action).click();
+        });
 
-    // SECURITY FIX (CSO #1): escape server-supplied strings before innerHTML
-    function escapeHtml(s) {
-        if (s === null || s === undefined) return '';
-        return String(s)
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#39;');
+        table.addEventListener('click', async function (event) {
+            const button = event.target.closest('button');
+            if (!button) return;
+            const row = button.closest('tr');
+            if (!row) return;
+            const input = row.querySelector(inputSelector);
+            if (!input) return;
+            const editing = button.matches(buttons + 'edit');
+            if (editing || button.matches(buttons + 'cancel')) {
+                row.querySelector(column + 'partner-display').classList.toggle('d-none', editing);
+                row.querySelector(column + 'partner-edit').classList.toggle('d-none', !editing);
+                row.querySelector(column + 'view-mode').classList.toggle('d-none', editing);
+                row.querySelector(column + 'edit-mode').classList.toggle('d-none', !editing);
+                if (editing) input.focus();
+                else input.value = input.defaultValue;
+                return;
+            }
+            if (!button.matches(buttons + 'save')) return;
+            const body = new FormData();
+            body.append('csrf_token', csrf);
+            body.append('competitor_id', row.dataset.compId);
+            body.append('event_key', row.dataset.eventKey);
+            body.append('original_partner', input.defaultValue);
+            body.append('partner_name', input.value.trim());
+            button.disabled = true;
+            button.textContent = 'Saving…';
+            try {
+                const response = await fetch(url, {method: 'POST', body: body});
+                const data = await response.json();
+                if (!response.ok || !data.ok) throw new Error(data.error || 'Entry was not saved.');
+                window.location.reload();
+            } catch (error) {
+                const box = document.createElement('div');
+                box.className = 'alert alert-danger position-fixed bottom-0 end-0 m-3 shadow';
+                box.setAttribute('role', 'alert');
+                box.style.zIndex = '9999';
+                box.textContent = error.message;
+                document.body.appendChild(box);
+                setTimeout(() => box.remove(), 6000);
+                button.disabled = false;
+                button.textContent = 'Save';
+            }
+        });
     }
-
-    // showInlineFlash accepts either a plain text message (default, safest)
-    // or an already-escaped HTML fragment when isHtml=true. Callers passing
-    // user-controlled data MUST escape before setting isHtml=true.
-    function showInlineFlash(type, msg, isHtml) {
-        var div = document.createElement('div');
-        div.className = 'alert alert-' + type + ' alert-dismissible fade show position-fixed bottom-0 end-0 m-3 shadow';
-        div.style.zIndex = '9999';
-        div.style.maxWidth = '380px';
-        // SECURITY FIX (CSO #1): default to escaping to prevent stored XSS
-        var safeMsg = isHtml ? msg : escapeHtml(msg);
-        div.innerHTML = safeMsg + '<button type="button" class="btn-close" data-bs-dismiss="alert"></button>';
-        document.body.appendChild(div);
-        setTimeout(function () { if (div.parentNode) div.remove(); }, 4500);
-    }
-
-    document.addEventListener('click', function (e) {
-        // Quick Edit: switch row to edit mode
-        if (e.target.classList.contains('btn-inline-edit')) {
-            var row = e.target.closest('tr');
-            row.querySelector('.partner-display').classList.add('d-none');
-            row.querySelector('.partner-edit').classList.remove('d-none');
-            row.querySelector('.view-mode').classList.add('d-none');
-            row.querySelector('.edit-mode').classList.remove('d-none');
-            row.querySelector('.partner-input').focus();
-            return;
-        }
-
-        // Cancel: revert to display mode
-        if (e.target.classList.contains('btn-inline-cancel')) {
-            var row = e.target.closest('tr');
-            row.querySelector('.partner-display').classList.remove('d-none');
-            row.querySelector('.partner-edit').classList.add('d-none');
-            row.querySelector('.view-mode').classList.remove('d-none');
-            row.querySelector('.edit-mode').classList.add('d-none');
-            return;
-        }
-
-        // Save: AJAX POST
-        if (e.target.classList.contains('btn-inline-save')) {
-            var btn = e.target;
-            var row = btn.closest('tr');
-            var compId = row.dataset.compId;
-            var eventKey = row.dataset.eventKey;
-            var compName = row.dataset.compName || '';
-            var partnerName = row.querySelector('.partner-input').value.trim();
-
-            btn.disabled = true;
-            btn.textContent = 'Saving\u2026';
-
-            var fd = new FormData();
-            fd.append('csrf_token', CSRF_TOKEN);
-            fd.append('competitor_id', compId);
-            fd.append('event_key', eventKey);
-            fd.append('partner_name', partnerName);
-
-            fetch(UPDATE_AJAX_URL, { method: 'POST', body: fd })
-                .then(function (r) { return r.json(); })
-                .then(function (data) {
-                    if (data.ok) {
-                        row.remove();
-                        var tbody = document.querySelector('#unresolvedGearTable tbody');
-                        if (tbody && tbody.querySelectorAll('tr').length === 0) {
-                            tbody.innerHTML = '<tr><td colspan="5" class="text-muted text-center py-3">All entries resolved.</td></tr>';
-                        }
-                        // SECURITY FIX (CSO #1): escape server-supplied compName before innerHTML
-                        showInlineFlash('success', 'Gear entry updated for <strong>' + escapeHtml(compName) + '</strong>. Reload to see updated pairs.', true);
-                    } else {
-                        showInlineFlash('danger', 'Error: ' + (data.error || 'Unknown error'));
-                        btn.disabled = false;
-                        btn.textContent = 'Save';
-                    }
-                })
-                .catch(function (err) {
-                    showInlineFlash('danger', 'Network error: ' + err.message);
-                    btn.disabled = false;
-                    btn.textContent = 'Save';
-                });
-        }
-    });
-
-    // Allow Enter key in the partner input to trigger save
-    document.addEventListener('keydown', function (e) {
-        if (e.key === 'Enter' && e.target.classList.contains('partner-input')) {
-            e.preventDefault();
-            var saveBtn = e.target.closest('tr').querySelector('.btn-inline-save');
-            if (saveBtn) saveBtn.click();
-        }
-        if (e.key === 'Escape' && e.target.classList.contains('partner-input')) {
-            var cancelBtn = e.target.closest('tr').querySelector('.btn-inline-cancel');
-            if (cancelBtn) cancelBtn.click();
-        }
-        // College inline editing keyboard shortcuts
-        if (e.key === 'Enter' && e.target.classList.contains('college-partner-input')) {
-            e.preventDefault();
-            var saveBtn = e.target.closest('tr').querySelector('.btn-college-inline-save');
-            if (saveBtn) saveBtn.click();
-        }
-        if (e.key === 'Escape' && e.target.classList.contains('college-partner-input')) {
-            var cancelBtn = e.target.closest('tr').querySelector('.btn-college-inline-cancel');
-            if (cancelBtn) cancelBtn.click();
-        }
-    });
-
-    // -----------------------------------------------------------------------
-    // Inline AJAX editing for college gear entries
-    // -----------------------------------------------------------------------
-    var COLLEGE_UPDATE_AJAX_URL = '{{ url_for("registration.college_gear_update_ajax", tournament_id=tournament.id) }}';
-
-    document.addEventListener('click', function (e) {
-        // College Quick Edit: switch row to edit mode
-        if (e.target.classList.contains('btn-college-inline-edit')) {
-            var row = e.target.closest('tr');
-            row.querySelector('.college-partner-display').classList.add('d-none');
-            row.querySelector('.college-partner-edit').classList.remove('d-none');
-            row.querySelector('.college-view-mode').classList.add('d-none');
-            row.querySelector('.college-edit-mode').classList.remove('d-none');
-            row.querySelector('.college-partner-input').focus();
-            return;
-        }
-
-        // College Cancel: revert to display mode
-        if (e.target.classList.contains('btn-college-inline-cancel')) {
-            var row = e.target.closest('tr');
-            row.querySelector('.college-partner-display').classList.remove('d-none');
-            row.querySelector('.college-partner-edit').classList.add('d-none');
-            row.querySelector('.college-view-mode').classList.remove('d-none');
-            row.querySelector('.college-edit-mode').classList.add('d-none');
-            return;
-        }
-
-        // College Save: AJAX POST
-        if (e.target.classList.contains('btn-college-inline-save')) {
-            var btn = e.target;
-            var row = btn.closest('tr');
-            var compId = row.dataset.compId;
-            var eventKey = row.dataset.eventKey;
-            var compName = row.dataset.compName || '';
-            var partnerName = row.querySelector('.college-partner-input').value.trim();
-
-            btn.disabled = true;
-            btn.textContent = 'Saving\u2026';
-
-            var fd = new FormData();
-            fd.append('csrf_token', CSRF_TOKEN);
-            fd.append('competitor_id', compId);
-            fd.append('event_key', eventKey);
-            fd.append('partner_name', partnerName);
-
-            fetch(COLLEGE_UPDATE_AJAX_URL, { method: 'POST', body: fd })
-                .then(function (r) { return r.json(); })
-                .then(function (data) {
-                    if (data.ok) {
-                        row.querySelector('.college-partner-display').textContent = data.partner || partnerName;
-                        row.querySelector('.college-partner-display').classList.remove('d-none');
-                        row.querySelector('.college-partner-edit').classList.add('d-none');
-                        row.querySelector('.college-view-mode').classList.remove('d-none');
-                        row.querySelector('.college-edit-mode').classList.add('d-none');
-                        showInlineFlash('success', 'College gear entry updated for <strong>' + compName + '</strong>.');
-                    } else {
-                        showInlineFlash('danger', 'Error: ' + (data.error || 'Unknown error'));
-                        btn.disabled = false;
-                        btn.textContent = 'Save';
-                    }
-                })
-                .catch(function (err) {
-                    showInlineFlash('danger', 'Network error: ' + err.message);
-                    btn.disabled = false;
-                    btn.textContent = 'Save';
-                });
-        }
-    });
+    attachGearEditor('unresolvedGearTable', '',
+        {{ url_for('registration.pro_gear_update_ajax', tournament_id=tournament.id)|tojson }});
+    attachGearEditor('collegeGearTableBody', 'college-',
+        {{ url_for('registration.college_gear_update_ajax', tournament_id=tournament.id)|tojson }});
 }());
 </script>
 {% endblock %}

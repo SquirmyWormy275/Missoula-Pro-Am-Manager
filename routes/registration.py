@@ -989,13 +989,31 @@ def pro_gear_sync_heats(tournament_id):
 
 def _record_gear_edit(competitor, event_key, partner_name, pro_events=None):
     """Apply the same checks to inline and full form edits. Caller commits."""
-    from services.gear_sharing import sync_all_gear_for_competitor, sync_gear_bidirectional
+    from services.gear_sharing import (
+        format_gear_partner_names,
+        gear_partner_names,
+        is_using_value,
+        sync_all_gear_for_competitor,
+        sync_gear_bidirectional,
+    )
 
     model = CollegeCompetitor if isinstance(competitor, CollegeCompetitor) else ProCompetitor
     roster = gear_roster_by_name(model.query.filter_by(
         tournament_id=competitor.tournament_id, status='active',
     ).all())
     previous = competitor.get_gear_sharing()
+    # A table row edits one name. An explicit new declaration replaces
+    # the event entry. Refuse stale row edits from another judge's tab.
+    original = request.form.get('original_partner')
+    old = previous.get(event_key, '')
+    retained = []
+    using = False
+    if original is not None:
+        names = gear_partner_names(old)
+        if event_key not in previous or original not in (names or ['']):
+            raise ValueError('This gear entry changed. Reload the report before editing it.')
+        retained = [name for name in names if name != original]
+        using = is_using_value(old)
     if partner_name:
         if competitor.status != 'active':
             raise ValueError('Choose an active borrower.')
@@ -1007,12 +1025,19 @@ def _record_gear_edit(competitor, event_key, partner_name, pro_events=None):
             raise ValueError('A name is ambiguous. Select the intended people by ID in Create Gear Group.')
         if partner.id == competitor.id:
             raise ValueError('Choose a different competitor for the loan.')
-        sync_gear_bidirectional(competitor, partner, event_key)
-        if pro_events:
+        if pro_events and not using:
             confirm_gear_entry(competitor, event_key, pro_events)
-    else:
-        remaining = {key: value for key, value in previous.items() if key != event_key}
-        competitor.gear_sharing = json.dumps(remaining)
+        if using or retained:
+            retained.append(partner.name)
+        else:
+            sync_gear_bidirectional(competitor, partner, event_key)
+    if retained or not partner_name:
+        updated = dict(previous)
+        if retained:
+            updated[event_key] = format_gear_partner_names(retained, using=using)
+        else:
+            updated.pop(event_key, None)
+        competitor.gear_sharing = json.dumps(updated)
     if event_key in previous:
         # A deleted or replaced loan must not survive on the old lender.
         sync_all_gear_for_competitor(competitor, roster, old_gear={event_key: previous[event_key]})
@@ -1058,7 +1083,8 @@ def pro_gear_update(tournament_id):
 
     from services.gear_sharing import normalize_gear_key_to_event_id
     pro_events = Event.query.filter_by(tournament_id=tournament_id, event_type='pro').all()
-    event_key = normalize_gear_key_to_event_id(raw_event_key, pro_events)
+    event_key = (raw_event_key if raw_event_key in competitor.get_gear_sharing()
+                 else normalize_gear_key_to_event_id(raw_event_key, pro_events))
 
     try:
         _record_gear_edit(competitor, event_key, partner_name, pro_events)
@@ -1110,7 +1136,8 @@ def pro_gear_update_ajax(tournament_id):
 
     from services.gear_sharing import normalize_gear_key_to_event_id
     pro_events = Event.query.filter_by(tournament_id=tournament_id, event_type='pro').all()
-    event_key = normalize_gear_key_to_event_id(raw_event_key, pro_events)
+    event_key = (raw_event_key if raw_event_key in competitor.get_gear_sharing()
+                 else normalize_gear_key_to_event_id(raw_event_key, pro_events))
 
     try:
         _record_gear_edit(competitor, event_key, partner_name, pro_events)
@@ -1126,6 +1153,7 @@ def pro_gear_update_ajax(tournament_id):
             'partner': partner_name,
             'via': 'ajax',
         })
+        flash(f'Updated the declaration for {competitor.name}. Review any heat conflicts below.', 'success')
         return jsonify({'ok': True, 'partner_saved': partner_name, 'event_key': event_key})
     except Exception as exc:
         db.session.rollback()
@@ -1151,7 +1179,12 @@ def pro_gear_remove(tournament_id):
     event_key = (request.form.get('event_key') or '').strip()
     sharing = competitor.get_gear_sharing()
     if event_key in sharing:
-        _record_gear_edit(competitor, event_key, '', [])
+        try:
+            _record_gear_edit(competitor, event_key, '', [])
+        except ValueError as exc:
+            db.session.rollback()
+            flash(str(exc), 'error')
+            return redirect(url_for('registration.pro_gear_manager', tournament_id=tournament_id))
         db.session.commit()
         invalidate_tournament_caches(tournament_id)
         log_action('gear_sharing_removed', 'pro_competitor', competitor_id, {'event_key': event_key})
@@ -1545,6 +1578,7 @@ def college_gear_update_ajax(tournament_id):
     log_action('college_gear_updated', 'college_competitor', competitor_id, {
         'event_key': event_key, 'partner': partner_name,
     })
+    flash(f'Updated the declaration for {comp.name}. Review any heat conflicts below.', 'success')
     return jsonify({'ok': True, 'partner': partner_name})
 
 
@@ -1567,7 +1601,12 @@ def college_gear_remove(tournament_id):
 
     event_key = (request.form.get('event_key') or '').strip()
     if event_key in comp.get_gear_sharing():
-        _record_gear_edit(comp, event_key, '')
+        try:
+            _record_gear_edit(comp, event_key, '')
+        except ValueError as exc:
+            db.session.rollback()
+            flash(str(exc), 'error')
+            return redirect(url_for('registration.pro_gear_manager', tournament_id=tournament_id))
         db.session.commit()
         invalidate_tournament_caches(tournament_id)
         log_action('college_gear_removed', 'college_competitor', competitor_id, {'event_key': event_key})
