@@ -11,7 +11,7 @@ from SQLite (`instance/proam.db`) to PostgreSQL on Railway. Follow every step in
 
 | Requirement | Notes |
 |-------------|-------|
-| Python 3.10+ | Same version as production |
+| Python 3.11.18 | Match the candidate application runtime in `.python-version` |
 | `psycopg2-binary` | Already in `requirements.txt` |
 | `flask-migrate` 4.x | Already in `requirements.txt`; runs Alembic under the hood |
 | Railway account | Project with a PostgreSQL add-on provisioned |

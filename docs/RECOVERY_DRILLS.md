@@ -10,14 +10,14 @@ are not production restoration, provider failover, PITR or race-day certificatio
 
 ## Setup and one reproduction route
 
-Use a clean checkout, Python 3.10, PostgreSQL server/client executables of the
+Use a clean checkout, Python 3.11.18, PostgreSQL server/client executables of the
 same major, and Linux `unshare`, `ip`, flock and pidfd support. Run as a normal
 user with permission to create a private user/network namespace. Installation
 is a separate network-enabled preparation step; no host packages or services
 are automatically changed by the runner.
 
 ```bash
-python3.10 -m venv .venv
+python3.11 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt -r requirements-shadow-verifier.txt
 .venv/bin/python scripts/recovery_drills.py doctor --pg-bin /usr/lib/postgresql/16/bin
 .venv/bin/python scripts/recovery_drills.py list

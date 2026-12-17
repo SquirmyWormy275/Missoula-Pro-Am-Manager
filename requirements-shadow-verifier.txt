@@ -4,4 +4,7 @@
 # deliberately keeps the API extra out of requirements.txt. CI imports the
 # pinned service app in-process to verify Missoula's exact request/response
 # contract, so those jobs need the matching API extra from the same commit.
+# The last FastAPI for Python 3.10 imported deprecated opentelemetry._logs.
+# Keep the verifier on the tested API version with deprecations still fatal.
+fastapi==0.168.2
 strathmark[api] @ git+https://github.com/SquirmyWormy275/STRATHMARK@c382b3f4e719a8621a373e3fa2ec2400bdb9ecd4
