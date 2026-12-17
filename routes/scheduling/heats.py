@@ -184,7 +184,8 @@ def generate_heats(tournament_id, event_id):
     # Gear-sharing integrity gate for pro events: block generation when any enrolled
     # competitor has unstructured gear details but no structured gear_sharing map.
     # This prevents silently building heats with unresolved gear conflicts.
-    if event.event_type == 'pro':
+    from services.gear_sharing import is_no_constraint_event, needs_gear_review
+    if event.event_type == 'pro' and not is_no_constraint_event(event):
         enrolled_ids = {
             r.competitor_id
             for r in EventResult.query.filter_by(event_id=event.id, competitor_type='pro').all()
@@ -196,8 +197,9 @@ def generate_heats(tournament_id, event_id):
                     ProCompetitor.tournament_id == tournament_id,
                     ProCompetitor.status == 'active',
                 ).all()
-                if str(getattr(c, 'gear_sharing_details', '') or '').strip()
-                and not c.get_gear_sharing()
+                if needs_gear_review(c.gear_sharing_details) or (
+                    str(c.gear_sharing_details or '').strip() and not c.get_gear_sharing()
+                )
             ]
             if unresolved_gear:
                 names = ', '.join(c.name for c in unresolved_gear[:5])
@@ -206,7 +208,7 @@ def generate_heats(tournament_id, event_id):
                     f'Heat generation blocked: {len(unresolved_gear)} competitor(s) in '
                     f'{event.display_name} have unstructured gear-sharing notes — '
                     f'{names}{extra}. '
-                    'Parse gear details in the Gear Sharing Manager first, or run Preflight Auto-Fix.',
+                    'Confirm each loan in Gear Sharing Manager before generating heats.',
                     'error'
                 )
                 return redirect(url_for('scheduling.event_heats',

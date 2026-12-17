@@ -1104,3 +1104,42 @@ def test_late_college_add_cannot_bypass_the_closed_event_limit(db_session, auth_
     db_session.expire_all()
     assert _rosters(heats) == original
     assert event.results.filter_by(competitor_id=late.id).count() == 0
+
+
+def test_pending_gear_declarations_cannot_replace_a_saved_layout(db_session, auth_client):
+    from services.heat_generator import HeatGenerationSafetyError, plan_target_stands
+    from services.schedule_generation import ScheduleReadinessError
+
+    t, e, people, heats = _field(db_session, count=5)
+    affected = people[0]
+    affected.gear_sharing_details = 'Yes'
+    db_session.commit()
+    before = _rosters(heats)
+    with pytest.raises(ScheduleReadinessError, match='gear_missing_details'):
+        generate_tournament_schedule_artifacts(t.id)
+    with pytest.raises(HeatGenerationSafetyError, match='gear declaration'):
+        generate_event_heats(e)
+    target = next(h for h in heats if affected.id not in h.get_competitors())
+    assert len(target.get_competitors()) < 4
+    with pytest.raises(HeatGenerationSafetyError, match='missing gear'):
+        plan_target_stands(e, target, [affected.id])
+    assert _rosters(_all_heats_for_event(e.id)) == before
+
+    # A stale browser tab must never clear newly recorded loan notes.
+    affected.gear_sharing_details = 'SHARING Single Buck with Cutter 02'
+    db_session.commit()
+    response = auth_client.post(f'/registration/{t.id}/pro/gear-sharing/update', data={
+        'competitor_id': affected.id, 'review_action': 'no_missing_loan',
+    })
+    assert response.status_code == 302
+    db_session.refresh(affected)
+    assert affected.gear_sharing_details == 'SHARING Single Buck with Cutter 02'
+
+
+def test_stock_saw_does_not_require_a_personal_saw_declaration(db_session):
+    t, e, people, _ = _field(db_session, name='Stock Saw', stand='stock_saw', count=4)
+    people[0].gear_sharing_details = 'SHARING'
+    db_session.commit()
+    generate_event_heats(e)
+    assert [set(h.get_stand_assignments().values()) for h in _all_heats_for_event(e.id)] == [{1, 2}] * 2
+    assert people[0].gear_sharing_details == 'SHARING'

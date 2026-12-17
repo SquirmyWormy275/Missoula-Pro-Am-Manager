@@ -37,7 +37,13 @@ from services.flight_builder import (
     lock_tournament_schedule,
     serialize_sqlite_schedule_writer,
 )
-from services.gear_sharing import build_name_index, normalize_person_name, resolve_partner_name
+from services.gear_sharing import (
+    build_name_index,
+    confirm_gear_entry,
+    needs_gear_review,
+    normalize_person_name,
+    resolve_partner_name,
+)
 from services.print_catalog import record_print
 from services.upload_security import malware_scan, save_upload, validate_excel_upload
 
@@ -1031,9 +1037,11 @@ def pro_gear_sync_heats(tournament_id):
 
 
 @registration_bp.route('/<int:tournament_id>/pro/gear-sharing/update', methods=['POST'])
+@serialize_sqlite_schedule_writer
 def pro_gear_update(tournament_id):
     """Set or clear a single gear-sharing entry for a pro competitor."""
     tournament = db.get_or_404(Tournament, tournament_id)
+    lock_tournament_schedule(tournament)
     try:
         competitor_id = int(request.form.get('competitor_id', ''))
     except (TypeError, ValueError):
@@ -1043,6 +1051,20 @@ def pro_gear_update(tournament_id):
     competitor = db.get_or_404(ProCompetitor, competitor_id)
     if competitor.tournament_id != tournament_id:
         flash('Competitor not found in this tournament.', 'error')
+        return redirect(url_for('registration.pro_gear_manager', tournament_id=tournament_id))
+
+    if request.form.get('review_action') == 'no_missing_loan':
+        if competitor.status != 'active' or not needs_gear_review(competitor.gear_sharing_details):
+            flash('This entry no longer needs a gear review. Refresh the list.', 'warning')
+        else:
+            # A corrected check box cannot erase any existing shared items.
+            competitor.gear_sharing_details = None
+            log_action('gear_declaration_reviewed', 'pro_competitor', competitor.id, {
+                'tournament_id': tournament_id, 'decision': 'no_missing_loan',
+            }, use_request_transaction=True)
+            db.session.commit()
+            invalidate_tournament_caches(tournament_id)
+            flash(f'Confirmed no additional loan for {competitor.name}.', 'success')
         return redirect(url_for('registration.pro_gear_manager', tournament_id=tournament_id))
 
     raw_event_key = (request.form.get('event_key') or '').strip()
@@ -1072,6 +1094,7 @@ def pro_gear_update(tournament_id):
         )
         if partner_comp and partner_comp.id != competitor.id:
             sync_gear_bidirectional(competitor, partner_comp, event_key)
+            confirm_gear_entry(competitor, event_key, pro_events)
             flash(
                 f'Gear sharing set: {competitor.name} + {partner_comp.name}'
                 f' (key "{event_key}") — reciprocal written.',
@@ -1108,9 +1131,10 @@ def pro_gear_update(tournament_id):
 
 
 @registration_bp.route('/<int:tournament_id>/pro/gear-sharing/update-ajax', methods=['POST'])
+@serialize_sqlite_schedule_writer
 def pro_gear_update_ajax(tournament_id):
     """AJAX JSON endpoint for inline gear-sharing edits in the dashboard unresolved table."""
-    db.get_or_404(Tournament, tournament_id)
+    lock_tournament_schedule(db.get_or_404(Tournament, tournament_id))
     try:
         competitor_id = int(request.form.get('competitor_id', ''))
     except (TypeError, ValueError):
@@ -1144,6 +1168,7 @@ def pro_gear_update_ajax(tournament_id):
         )
         if partner_comp and partner_comp.id != competitor.id:
             sync_gear_bidirectional(competitor, partner_comp, event_key)
+            confirm_gear_entry(competitor, event_key, pro_events)
         else:
             sharing[event_key] = partner_name
             competitor.gear_sharing = json.dumps(sharing)
@@ -1378,9 +1403,11 @@ def pro_gear_parse_confirm(tournament_id):
 
 
 @registration_bp.route('/<int:tournament_id>/pro/gear-sharing/group-create', methods=['POST'])
+@serialize_sqlite_schedule_writer
 def pro_gear_group_create(tournament_id):
     """Create or update a gear-sharing group (multiple pairs sharing one piece of equipment)."""
     tournament = db.get_or_404(Tournament, tournament_id)
+    lock_tournament_schedule(tournament)
     group_name = (request.form.get('group_name') or '').strip()
     event_key = (request.form.get('event_key') or '').strip()
     competitor_ids_raw = request.form.getlist('competitor_ids')
@@ -1404,7 +1431,7 @@ def pro_gear_group_create(tournament_id):
         ProCompetitor.tournament_id == tournament_id,
         ProCompetitor.status == 'active',
     ).all()
-    if len(comps) < 2:
+    if len(comps) < 2 or len(comps) != len(set(comp_ids)):
         flash('Could not find the selected competitors.', 'error')
         return redirect(url_for('registration.pro_gear_manager', tournament_id=tournament_id))
 
@@ -1414,6 +1441,8 @@ def pro_gear_group_create(tournament_id):
 
     try:
         count = create_gear_group(comps, resolved_key, group_name)
+        for member in comps:
+            confirm_gear_entry(member, resolved_key, pro_events)
         db.session.commit()
         invalidate_tournament_caches(tournament_id)
         log_action('gear_group_created', 'tournament', tournament_id, {

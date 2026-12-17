@@ -20,6 +20,8 @@ from services.gear_sharing import (
     gear_partner_names,
     get_family_events,
     infer_equipment_categories,
+    is_no_constraint_event,
+    needs_gear_review,
     normalize_event_text,
     normalize_person_name,
 )
@@ -238,6 +240,14 @@ def plan_target_stands(event: Event, heat: Heat, incoming: list[int]) -> dict:
     elif event.requires_dual_runs and heat.run_number == 2:
         available.reverse()
 
+    if event.event_type == 'pro' and not is_no_constraint_event(event):
+        incoming_details = db.session.query(ProCompetitor.gear_sharing_details).filter(
+            ProCompetitor.tournament_id == event.tournament_id,
+            ProCompetitor.id.in_(incoming),
+        ).all()
+        if any(needs_gear_review(details) for details, in incoming_details):
+            raise HeatGenerationSafetyError('Confirm missing gear details in Gear Sharing Manager first.')
+
     if event.stand_type == 'springboard' and event.event_type == 'pro':
         left_ids = {
             row.id for row in ProCompetitor.query.filter(
@@ -342,6 +352,9 @@ def _validate_event_gear_declarations(
         competitor['gear_conflicts'] = conflicts.get(competitor['id'], set())
         sharing = competitor.get('gear_sharing') or {}
         details = str(competitor.get('gear_sharing_details') or '').strip()
+        if needs_gear_review(details) and not is_no_constraint_event(event):
+            invalid.append(competitor)
+            continue
         if details and not sharing and _free_text_targets_event(details, relevant_events):
             invalid.append(competitor)
             continue

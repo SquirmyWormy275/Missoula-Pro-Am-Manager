@@ -3,6 +3,7 @@ import io
 from html.parser import HTMLParser
 
 import openpyxl
+import pytest
 
 from models import EventResult, User
 from services.gear_sharing import gear_partner_names
@@ -52,19 +53,10 @@ class _OperatorBrowser:
         return response
 
 
-def test_import_gear_generate_scratch_score_and_finalize(app, db_session, tmp_path, monkeypatch):
+def _logged_in_judge(app, db_session, tmp_path, monkeypatch, tournament):
     monkeypatch.setitem(app.config, 'WTF_CSRF_ENABLED', True)
     monkeypatch.setitem(app.config, 'WTF_CSRF_CHECK_DEFAULT', True)
     monkeypatch.setitem(app.config, 'UPLOAD_FOLDER', str(tmp_path))
-    # The rehearsal ends at local finalization; external synchronization has
-    # its own pinned-contract verification and must not receive synthetic data.
-    monkeypatch.setattr('routes.scoring._push_strathmark_results', lambda *args: None)
-    tournament = make_tournament(db_session, '[REHEARSAL] Operator workflow')
-    underhand = make_event(db_session, tournament, 'Underhand', gender='M', max_stands=4)
-    springboard = make_event(db_session, tournament, 'Springboard',
-                            stand_type='springboard', max_stands=4)
-    climb = make_event(db_session, tournament, 'Pole Climb',
-                      stand_type='speed_climb', max_stands=2, requires_dual_runs=True)
     user = User(username=f'rehearsal_admin_{tournament.id}', role='admin')
     user.set_password('synthetic-rehearsal-password')
     db_session.add(user)
@@ -75,6 +67,20 @@ def test_import_gear_generate_scratch_score_and_finalize(app, db_session, tmp_pa
         'csrf_token': csrf, 'username': user.username, 'password': 'synthetic-rehearsal-password',
     })
     assert login.status_code == 302
+    return client
+
+
+def test_import_gear_generate_scratch_score_and_finalize(app, db_session, tmp_path, monkeypatch):
+    # The rehearsal ends at local finalization; external synchronization has
+    # its own pinned-contract verification and must not receive synthetic data.
+    monkeypatch.setattr('routes.scoring._push_strathmark_results', lambda *args: None)
+    tournament = make_tournament(db_session, '[REHEARSAL] Operator workflow')
+    underhand = make_event(db_session, tournament, 'Underhand', gender='M', max_stands=4)
+    springboard = make_event(db_session, tournament, 'Springboard',
+                            stand_type='springboard', max_stands=4)
+    climb = make_event(db_session, tournament, 'Pole Climb',
+                      stand_type='speed_climb', max_stands=2, requires_dual_runs=True)
+    client = _logged_in_judge(app, db_session, tmp_path, monkeypatch, tournament)
 
     workbook = openpyxl.Workbook()
     sheet = workbook.active
@@ -201,3 +207,81 @@ def test_import_gear_generate_scratch_score_and_finalize(app, db_session, tmp_pa
     assert non_finish.status == 'dnf' and non_finish.result_value is None
     from scripts.audit_tournament_workflows import audit_session
     assert audit_session(db_session)['findings'] == []
+
+
+@pytest.mark.parametrize('resolution', ['owner', 'group', 'no_additional_loan'])
+def test_missing_gear_answer_survives_upload_and_needs_a_judge(
+        app, db_session, tmp_path, monkeypatch, resolution):
+    """An inferred reciprocal alone cannot explain the entrant's Yes answer."""
+    from services.gear_sharing import build_gear_report
+    from services.heat_generator import HeatGenerationSafetyError, generate_event_heats
+    from services.preflight import build_preflight_report
+    from services.schedule_generation import (
+        ScheduleReadinessError,
+        generate_tournament_schedule_artifacts,
+    )
+
+    tournament = make_tournament(db_session, '[REHEARSAL] Gear review')
+    event = make_event(db_session, tournament, 'Cookie Stack', stand_type='cookie_stack', max_stands=5)
+    judge = _logged_in_judge(app, db_session, tmp_path, monkeypatch, tournament)
+    workbook = openpyxl.Workbook()
+    sheet = workbook.active
+    sheet.append(['Full Name', 'Gender', 'Email Address', 'Cookie Stack', 'Are you sharing gear?',
+                  "If yes, provide your gear sharing partner's name and the events you are sharing..."])
+    for i, (name, answer, notes) in enumerate([
+        ('Cedar Owner', 'Yes', 'SHARING Cookie Saw with Pine Borrower'),
+        ('Pine Borrower', 'Yes', ''),
+        ('Oak Independent', 'No', ''),
+    ]):
+        sheet.append([name, 'Male', f'gear-{i}@example.invalid', 'Yes', answer, notes])
+    upload = io.BytesIO()
+    workbook.save(upload)
+    workbook.close()
+    upload.seek(0)
+    url = f'/import/{tournament.id}/pro-entries'
+    csrf = _inputs(judge.get(url))['csrf_token']
+    response = judge.post(url, data={'csrf_token': csrf, 'file': (upload, 'gear.xlsx')})
+    review = judge.get(response.location)
+    assert 'Missing gear details' in review.get_data(as_text=True)
+    assert judge.post(url + '/confirm', data={'csrf_token': csrf}).status_code == 302
+    people = {c.name: c for c in tournament.pro_competitors.all()}
+    owner, borrower = people['Cedar Owner'], people['Pine Borrower']
+    key = str(event.id)
+    assert borrower.get_gear_sharing()[key] == owner.name
+    manager = f'/registration/{tournament.id}/pro/gear-sharing'
+    assert judge.post(manager + '/parse', data={'csrf_token': csrf}).status_code == 302
+    assert build_gear_report(tournament)['missing_details'] == [borrower]
+    blockers = build_preflight_report(tournament)['pre_generation_blocking']
+    assert [(i['code'], i['competitor_ids']) for i in blockers] == [('gear_missing_details', [borrower.id])]
+    with pytest.raises(ScheduleReadinessError, match='gear_missing_details'):
+        generate_tournament_schedule_artifacts(tournament.id)
+    with pytest.raises(HeatGenerationSafetyError, match='Pine Borrower'):
+        generate_event_heats(event)
+    # End this direct service call before handing the tournament lock to
+    # another database connection, just as Flask would at request teardown.
+    db_session.rollback()
+    build = f'/scheduling/{tournament.id}/event/{event.id}/generate-heats'
+    assert judge.post(build, data={'csrf_token': csrf}).status_code == 302
+    assert event.heats.count() == 0
+    html = judge.get(manager).get_data(as_text=True)
+    assert 'Confirm missing gear declarations' in html
+    assert 'Confirm no additional loan' in html
+    action = '/update'
+    form = {'csrf_token': csrf, 'competitor_id': borrower.id}
+    if resolution == 'group':
+        action = '/group-create'
+        form.update(group_name='cookie-1', event_key=key, competitor_ids=[owner.id, borrower.id])
+    elif resolution == 'owner':
+        form.update(event_key=key, partner_name=owner.name)
+    else:
+        form.update(review_action='no_missing_loan')
+    assert judge.post(manager + action, data=form).status_code == 302
+    assert not build_preflight_report(tournament)['pre_generation_blocking']
+    assert not build_gear_report(tournament)['missing_details']
+    assert owner.gear_sharing_details == 'SHARING Cookie Saw with Pine Borrower'
+    assert borrower.get_gear_sharing()[key] == ('group:cookie-1' if resolution == 'group' else owner.name)
+    assert judge.post(build, data={'csrf_token': csrf}).status_code == 302
+    heats = [set(h.get_competitors()) for h in event.heats.all()]
+    assert len(heats) == 2
+    assert set.union(*heats) == {c.id for c in people.values()}
+    assert all(not {owner.id, borrower.id} <= heat for heat in heats)

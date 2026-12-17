@@ -42,6 +42,28 @@ _CATEGORY_KEYS = {
 _USING_VALUE_PREFIX = 'using:'
 _MULTI_PARTNER_VALUE_PREFIX = 'partners:'
 
+# The form's bare SHARING keyword records an affirmative answer with no
+# details. Retain it in the existing declaration field. An inferred reciprocal
+# link is not a judge's confirmation of what the entrant meant.
+SHARING_WITHOUT_DETAILS = 'SHARING'
+
+
+def needs_gear_review(details) -> bool:
+    return str(details or '').strip().casefold() in {SHARING_WITHOUT_DETAILS.casefold(), 'yes'}
+
+
+def confirm_gear_entry(competitor, event_key, pro_events) -> None:
+    """Resolve a missing declaration only on an explicit gear-manager edit."""
+    if not needs_gear_review(competitor.gear_sharing_details):
+        return
+    enrolled = {str(v).strip().casefold() for v in competitor.get_events_entered()}
+    for event in pro_events:
+        if is_no_constraint_event(event) or not event_matches_gear_key(event, event_key):
+            continue
+        if enrolled.intersection({str(event.id), event.name.casefold(), event.display_name.casefold()}):
+            competitor.gear_sharing_details = None
+            return
+
 
 def is_using_value(value) -> bool:
     """True if a gear_sharing value is a partnered-event USING confirmation."""
@@ -571,7 +593,7 @@ def parse_gear_sharing_details(
     where gear_map is dict(event_key -> canonical partner name).
     """
     text = str(details_text or '').strip()
-    if not text:
+    if not text or needs_gear_review(text):
         return {}, ['missing_details']
 
     # The 2026 form commonly emitted one explicit SHARING/USING clause per
@@ -1769,10 +1791,12 @@ def build_gear_report(tournament) -> dict:
                 'issue': f'Expected 2 members (one pair per saw), found {len(members)}.',
             })
 
-    # --- Unparsed free-text details ---
+    # Blank affirmative answers need a person. Auto-parse cannot resolve them.
+    missing_details = [c for c in pro_comps if needs_gear_review(c.gear_sharing_details)]
     unparsed_count = sum(
         1 for c in pro_comps
         if str(getattr(c, 'gear_sharing_details', '') or '').strip()
+        and not needs_gear_review(c.gear_sharing_details)
         and not c.get_gear_sharing()
     )
 
@@ -1807,13 +1831,14 @@ def build_gear_report(tournament) -> dict:
         'pro_unresolved': pro_unresolved,
         'pro_conflicts': pro_conflicts,
         'group_warnings': group_warnings,
+        'missing_details': missing_details,
         'unparsed_count': unparsed_count,
         'college_constraints': college_constraints,
         'stats': {
             'pairs': len(pro_pairs),
             'groups': len(pro_groups),
             'unconfirmed': unconfirmed_count,
-            'unresolved': len(pro_unresolved),
+            'unresolved': len(pro_unresolved) + len(missing_details),
             'conflicts': len(pro_conflicts),
             'college': len(college_constraints),
             'group_warnings': len(group_warnings),

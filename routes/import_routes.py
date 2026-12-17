@@ -27,7 +27,12 @@ from database import db
 from models import Event, EventResult, ProCompetitor, Tournament
 from routes.api import write_limit
 from services.audit import log_action
-from services.gear_sharing import build_name_index, parse_gear_sharing_details, resolve_partner_name
+from services.gear_sharing import (
+    SHARING_WITHOUT_DETAILS,
+    build_name_index,
+    parse_gear_sharing_details,
+    resolve_partner_name,
+)
 from services.time_utils import utc_now_naive
 from services.upload_security import malware_scan, save_upload, validate_excel_upload
 
@@ -449,7 +454,9 @@ def confirm_pro_entries(tournament_id):
                         f"{competitor.name}: answered No to Q27 but provided gear-sharing text"
                     )
             elif q27_answer:
-                # Q27 says Yes but no text — incomplete entry.
+                # Preserve the answer after the upload is discarded. A note in
+                # the import summary alone cannot protect a later show build.
+                competitor.gear_sharing_details = SHARING_WITHOUT_DETAILS
                 gear_q27_inconsistencies.append(
                     f"{competitor.name}: answered Yes to Q27 but provided no gear-sharing text"
                 )
@@ -590,6 +597,6 @@ def confirm_pro_entries(tournament_id):
             summary += f' (and {len(errors) - 5} more)'
         flash(summary, 'warning')
     else:
-        flash(summary, 'success')
+        flash(summary, 'warning' if gear_q27_inconsistencies else 'success')
 
     return redirect(url_for('main.pro_dashboard', tournament_id=tournament_id))

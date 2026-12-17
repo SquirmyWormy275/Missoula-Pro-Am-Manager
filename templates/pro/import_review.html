@@ -147,10 +147,13 @@
                             </td>
 
                             <td>
-                                {% if e.gear_sharing %}
-                                    <i class="bi bi-check-circle-fill text-success"></i>
+                                {% if e.gear_sharing or e.gear_sharing_details %}
                                     {% if e.gear_sharing_details %}
+                                        <i class="bi bi-check-circle-fill text-success"></i>
                                         <small class="d-block text-muted">{{ e.gear_sharing_details }}</small>
+                                    {% else %}
+                                        <strong>Missing gear details</strong>
+                                        <small class="d-block">Import can proceed. Resolve in Gear Sharing Manager before generating heats.</small>
                                     {% endif %}
                                 {% else %}
                                     <span class="text-muted">—</span>

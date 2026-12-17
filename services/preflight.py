@@ -18,6 +18,7 @@ from services.gear_sharing import (
     event_matches_gear_key,
     gear_partner_names,
     is_using_value,
+    needs_gear_review,
     normalize_person_name,
     strip_using_prefix,
 )
@@ -32,6 +33,7 @@ PRE_GENERATION_BLOCKING_CODES = frozenset({
     'non_reciprocal_partnership',
     'invalid_partner_gender',
     'gear_details_not_parsed',
+    'gear_missing_details',
     'gear_unmapped_event_keys',
     'gear_unknown_partner_names',
     'gear_self_reference',
@@ -582,7 +584,7 @@ def build_preflight_report(tournament: Tournament, saturday_college_event_ids: l
                 continue
 
             details = str(getattr(competitor, 'gear_sharing_details', '') or '').strip()
-            if details and not gear:
+            if details and not gear and not needs_gear_review(details):
                 unresolved_details_rows += 1
                 if competitor.name not in unresolved_details_names:
                     unresolved_details_names.append(competitor.name)
@@ -667,6 +669,20 @@ def build_preflight_report(tournament: Tournament, saturday_college_event_ids: l
         suffix = f' (+{len(names) - limit} more)' if len(names) > limit else ''
         return ', '.join(shown) + suffix
 
+    pending_gear = [c for c in active_pros if needs_gear_review(c.gear_sharing_details)]
+    if pending_gear:
+        issues.append({
+            'severity': 'high',
+            'code': 'gear_missing_details',
+            'title': 'Confirm missing gear declarations',
+            'detail': (
+                f'{_name_list([c.name for c in pending_gear])} marked gear sharing '
+                'without details. Record the item and users in Gear Sharing Manager '
+                'or confirm the athlete has no further loan.'
+            ),
+            'competitor_ids': [c.id for c in pending_gear],
+            'autofix': False,
+        })
     if unresolved_details_rows:
         issues.append({
             'severity': 'medium',

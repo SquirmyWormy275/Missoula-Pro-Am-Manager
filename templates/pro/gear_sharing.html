@@ -98,6 +98,31 @@
         </div>
     </div>
 
+    {% if report.missing_details %}
+    <section class="alert alert-danger mb-4" id="missing-gear-details">
+        <h2 class="h5">Confirm missing gear declarations</h2>
+        <p>These athletes marked gear sharing without naming the item or the other users.
+            Check with each athlete before releasing the schedule.</p>
+        <p>For a shared item, <a href="#create-gear-group" class="alert-link">create a group</a>
+            with everyone who uses it, or <a href="#edit-gear-entry" class="alert-link">add the lender</a>
+            to the athlete’s event. Already recorded loans stay in place.</p>
+        <ul class="list-unstyled mb-0">
+        {% for person in report.missing_details %}
+            <li class="d-flex flex-wrap gap-2 align-items-center justify-content-between py-1">
+                <strong>{{ person.name }}</strong>
+                <form method="POST" action="{{ url_for('registration.pro_gear_update', tournament_id=tournament.id) }}"
+                      data-confirm="Has this athlete confirmed that no additional loan is missing?">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="competitor_id" value="{{ person.id }}">
+                    <input type="hidden" name="review_action" value="no_missing_loan">
+                    <button class="btn btn-outline-dark btn-sm" type="submit">Confirm no additional loan</button>
+                </form>
+            </li>
+        {% endfor %}
+        </ul>
+    </section>
+    {% endif %}
+
     <!-- Summary stat cards -->
     <div class="row g-3 mb-4">
         <div class="col-6 col-md-3">
@@ -355,7 +380,7 @@
     </div>
     {% endif %}
 
-    {% if not report.pro_groups and not report.pro_unresolved %}
+    {% if not report.pro_groups and not report.pro_unresolved and not report.missing_details and not gear_groups %}
     <div class="alert alert-info mb-4">
         No pro gear-sharing entries found for this tournament.
         {% if report.unparsed_count > 0 %}
@@ -414,14 +439,14 @@
     {% endif %}
 
     <!-- Create Gear Group -->
-    <div class="card mb-4">
+    <div class="card mb-4" id="create-gear-group">
         <div class="card-header">
             <h6 class="mb-0">Create Gear Group</h6>
         </div>
         <div class="card-body">
             <p class="text-muted small mb-3">
-                Use gear groups when multiple partnered pairs share one saw (e.g., two Double Buck pairs using the same crosscut).
-                All members of the group will be placed in separate heats automatically.
+                Choose one item and select everyone who uses it, including the owner.
+                Separate entries use different heats. Confirmed partners cutting together share one stand.
             </p>
             <form method="POST" action="{{ url_for('registration.pro_gear_group_create', tournament_id=tournament.id) }}"
                   class="row g-3">
@@ -461,7 +486,7 @@
     </div>
 
     <!-- Add / Update Gear Entry -->
-    <div class="card mb-4">
+    <div class="card mb-4" id="edit-gear-entry">
         <div class="card-header">
             <h6 class="mb-0">Add / Update Gear Entry</h6>
         </div>
