@@ -13,7 +13,8 @@ cold-offline rehearsal, queue reconciliation, and a record for each device.
 
 ## Quick Start
 
-The repository pins Python 3.10.13 in `.python-version` and `runtime.txt`.
+The application and its CI jobs use Python 3.11.18. Create a fresh virtual
+environment when upgrading from 3.10. See the [runtime change](docs/SECURITY_CONTROLS.md#application-runtime) for the dependency and deployment checks.
 Run these commands from the repository directory in an activated virtual
 environment. See [local development](#local-development)
 for developer tooling and [DEVELOPMENT.md](DEVELOPMENT.md) for configuration.

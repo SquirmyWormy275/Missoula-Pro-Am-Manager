@@ -4,6 +4,25 @@ Release 2.14.19 adds the final verification-scan repairs to the existing account
 access-control, resource-limit and transport protections. Existing administrator credentials, stored portal PINs and
 tournament results are preserved. This release adds no schema migration.
 
+## Application runtime
+
+Use Python 3.11.18 for the application, recovery drills and the installed
+STRATHMARK rehearsal. A clean environment on 3.10 selected Pillow 12.3.0
+through reportlab and filelock 4.1.0 through the audit tool. The patched
+[Pillow](https://pypi.org/project/pillow/13.0.0/) and
+[filelock](https://pypi.org/project/filelock/4.6.1/) builds require Python 3.11
+or newer. The rehearsal also uses a compatible FastAPI release so deprecated
+API imports still fail the test suite. The reviewed STRATHMARK source pin is
+unchanged. The separate read-only tournament audit retains its own hash-locked
+Python 3.10 environment.
+
+Before any rollout, verify the build reports the Python version in
+`.python-version` and `runtime.txt`. Rebuild the environment from scratch,
+check the installed shadow contract and generate a sample ALA PDF using
+synthetic data. Require green dependency, database and recovery checks.
+Keep the previous image available for rollback. This source change alone
+does not establish the runtime of an existing deployment.
+
 ## Final verification follow-up (2.14.19)
 
 Relay payout changes require a judge or administrator, including when a scorer

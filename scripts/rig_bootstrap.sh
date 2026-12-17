@@ -10,7 +10,7 @@
 #   bash scripts/rig_bootstrap.sh /path/to/proam_2026pristine.dump
 #
 # Idempotent-ish: refuses to overwrite existing template databases unless
-# RIG_FORCE=1. Requires: PostgreSQL running locally, python3.10+, and either
+# RIG_FORCE=1. Requires: PostgreSQL running locally, Python 3.11.18, and either
 # superuser psql access or an existing 'proam' role with CREATEDB.
 #
 # What it builds (the four lanes in proam_regression/RUNBOOK.md):

@@ -42,9 +42,10 @@ gunicorn==22.0.0
 # failure visible; what was not visible was the Print Hub, which recorded the
 # redirect as a completed print (see services/print_catalog.py::record_print).
 #
-# reportlab pulls Pillow in as a hard dependency. That is deliberate and worth
-# knowing: it is the only reason Pillow is present in the image.
+# reportlab requires Pillow. Python 3.10 resolves to the vulnerable 12.3.0
+# build. Require the corrected version even in an existing environment.
 reportlab==4.5.1
+Pillow==13.0.0
 
 # Monitoring
 sentry-sdk==2.22.0
