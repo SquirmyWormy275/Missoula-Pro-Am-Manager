@@ -106,10 +106,8 @@ def format_gear_partner_names(names, *, using: bool = False) -> str:
 
 def _merge_gear_partner(value, partner_name: str, *, using: bool = False) -> str:
     """Add one name to a stored partner value while retaining existing names."""
-    return format_gear_partner_names(
-        [*gear_partner_names(value), partner_name],
-        using=using or is_using_value(value),
-    )
+    incoming = format_gear_partner_names([partner_name], using=using)
+    return _merge_gear_values(value, incoming)
 
 
 def _merge_gear_values(existing, incoming) -> str:
@@ -253,6 +251,16 @@ def is_no_constraint_event(event):
 def normalize_person_name(value: str) -> str:
     """Normalize a person name for tolerant matching."""
     return re.sub(r'[^a-z0-9]+', '', str(value or '').strip().lower())
+
+
+def gear_roster_by_name(people) -> dict:
+    """Index a single active division. None marks names a judge must disambiguate."""
+    index = {}
+    for person in people:
+        key = normalize_person_name(person.name)
+        if key:
+            index[key] = None if key in index else person
+    return index
 
 
 def normalize_event_text(value: str) -> str:
@@ -561,7 +569,7 @@ def event_matches_gear_key(event, raw_key: str) -> bool:
         stand_type = str(getattr(event, 'stand_type', '') or '').strip().lower()
         event_text = normalize_event_text(getattr(event, 'display_name', '') or getattr(event, 'name', ''))
         if key == 'category:crosscut':
-            return stand_type == 'saw_hand' or any(token in event_text for token in ['buck', 'jackjill', 'saw'])
+            return stand_type == 'saw_hand' or any(token in event_text for token in ('buck', 'jackjill', 'jackandjill', 'crosscut', 'handsaw'))
         if key == 'category:chainsaw':
             return stand_type == 'hot_saw' or any(token in event_text for token in ['hotsaw', 'powersaw', 'chainsaw'])
         if key == 'category:springboard':
@@ -810,7 +818,7 @@ def event_gear_conflicts(event, roster, all_events) -> dict[int, set[int]]:
         return {}
     relevant = [event, *get_family_events(event, all_events)]
     by_name = defaultdict(set)
-    items = defaultdict(set)
+    groups = defaultdict(set)
     links = defaultdict(set)
     for person in roster:
         by_name[normalize_person_name(person.name)].add(person.id)
@@ -823,7 +831,7 @@ def event_gear_conflicts(event, roster, all_events) -> dict[int, set[int]]:
                 continue
             token = str(value or '').strip().casefold()
             if token.startswith('group:'):
-                items['group', token[6:].strip()].add(person.id)
+                groups[token[6:].strip()].add(person.id)
                 continue
             for partner in gear_partner_names(value):
                 for other_id in by_name.get(normalize_person_name(partner), ()):
@@ -833,6 +841,7 @@ def event_gear_conflicts(event, roster, all_events) -> dict[int, set[int]]:
     # The gear report already treats linked borrowers in one family as a
     # connected group. A chain A–B–C–D needs four heats, including A and D.
     # Do not coalesce two separately named items at the same school.
+    loans = []
     while links:
         cid, pending = links.popitem()
         members = {cid}
@@ -841,10 +850,15 @@ def event_gear_conflicts(event, roster, all_events) -> dict[int, set[int]]:
             if other not in members:
                 members.add(other)
                 pending.update(links.pop(other, ()))
-        items['person', cid] = members
+        loans.append(members)
+        # A borrower can name a lender who is already listed by item. Include
+        # their loan chain on that item without merging different school saws.
+        for group in groups.values():
+            if not group.isdisjoint(members):
+                group.update(members)
 
     conflicts = defaultdict(set)
-    for members in items.values():
+    for members in [*groups.values(), *loans]:
         for cid in members:
             conflicts[cid].update(members - {cid})
     return dict(conflicts)
@@ -968,6 +982,10 @@ def sync_all_gear_for_competitor(comp, pro_comps_by_norm: dict, old_gear: dict |
     gear = comp.get_gear_sharing()
     comp_norm = normalize_person_name(comp.name)
 
+    # Do not stamp an ambiguous borrower name on the lender's record.
+    if comp_norm in pro_comps_by_norm and pro_comps_by_norm[comp_norm] is None:
+        return
+
     # Write reciprocals for current entries.
     for key, partner_text in gear.items():
         # Resolve partner name (strip USING prefix for the lookup, but propagate
@@ -982,6 +1000,10 @@ def sync_all_gear_for_competitor(comp, pro_comps_by_norm: dict, old_gear: dict |
                 continue
             partner_gear = partner_comp.get_gear_sharing()
             existing = partner_gear.get(key, '')
+            if str(existing).strip().casefold().startswith('group:'):
+                # The named loan still points at this item. The group must
+                # survive a reciprocal sync, including on a later import.
+                continue
             existing_names = {normalize_person_name(name) for name in gear_partner_names(existing)}
             if comp_norm not in existing_names:
                 partner_gear[key] = _merge_gear_partner(existing, comp.name, using=is_using)
@@ -1075,11 +1097,13 @@ def complete_one_sided_pairs(tournament) -> dict:
     pro_comps = ProCompetitor.query.filter_by(
         tournament_id=tournament.id, status='active'
     ).all()
-    pro_by_norm = {normalize_person_name(c.name): c for c in pro_comps}
+    pro_by_norm = gear_roster_by_name(pro_comps)
     completed = 0
 
     for comp in pro_comps:
         comp_norm = normalize_person_name(comp.name)
+        if pro_by_norm.get(comp_norm) is None:
+            continue
         for key, raw_partner in comp.get_gear_sharing().items():
             pt = str(raw_partner or '').strip()
             if not pt or pt.startswith('group:'):
@@ -1089,13 +1113,12 @@ def complete_one_sided_pairs(tournament) -> dict:
                 if not partner_comp or partner_comp.id == comp.id:
                     continue
                 partner_gear = partner_comp.get_gear_sharing()
-                already = any(
-                    comp_norm in {
-                        normalize_person_name(name)
-                        for name in gear_partner_names(value)
-                    }
-                    for value in partner_gear.values()
-                )
+                existing = partner_gear.get(key, '')
+                if str(existing).strip().casefold().startswith('group:'):
+                    continue
+                already = comp_norm in {
+                    normalize_person_name(name) for name in gear_partner_names(existing)
+                }
                 if not already:
                     partner_gear[key] = _merge_gear_partner(
                         partner_gear.get(key, ''), comp.name,
@@ -1419,7 +1442,7 @@ def build_gear_conflict_pairs(tournament) -> dict[int, set[int]]:
     pro_comps = ProCompetitor.query.filter_by(
         tournament_id=tournament.id, status='active'
     ).all()
-    pro_by_norm = {normalize_person_name(c.name): c for c in pro_comps}
+    pro_by_norm = gear_roster_by_name(pro_comps)
     pro_events = Event.query.filter_by(
         tournament_id=tournament.id, event_type='pro'
     ).all()
@@ -1634,7 +1657,7 @@ def build_gear_report(tournament) -> dict:
     event_display_pro = {str(e.id): e.display_name for e in pro_events}
     event_display_college = {str(e.id): e.display_name for e in college_events}
 
-    pro_by_norm = {normalize_person_name(c.name): c for c in pro_comps}
+    pro_by_norm = gear_roster_by_name(pro_comps)
 
     # Friendly fallback labels for category keys when no events match.
     _CATEGORY_LABELS = {
@@ -1667,6 +1690,8 @@ def build_gear_report(tournament) -> dict:
             continue
 
         for key, raw_partner in gear.items():
+            if str(raw_partner or '').strip().casefold().startswith('group:'):
+                continue  # Displayed by item, never looked up as a person's name.
             event_label = _resolve_pro_event_label(key)
             # USING entries are partnered-event confirmations. Strip the
             # 'using:' prefix for display and resolution; remember the flag so
@@ -1689,7 +1714,10 @@ def build_gear_report(tournament) -> dict:
                     issues.append('Entry references the competitor themselves')
                 elif not partner_comp:
                     status = 'unknown_partner'
-                    issues.append(f'"{partner_text}" is not on the active roster')
+                    if partner_norm in pro_by_norm:
+                        issues.append('Multiple matches. Select the intended people in Create Gear Group.')
+                    else:
+                        issues.append(f'"{partner_text}" is not on the active roster')
                 else:
                     partner_gear = partner_comp.get_gear_sharing()
                     reciprocal = any(
@@ -1708,8 +1736,8 @@ def build_gear_report(tournament) -> dict:
                 # Treat ok and one_sided as verified pairs. Gear sharing is
                 # reciprocal even when only one side has it recorded.
                 if status in ('ok', 'one_sided') and partner_comp is not None:
-                    pair_key = (min(comp.id, partner_comp.id), max(comp.id, partner_comp.id))
-                    if comp.id < partner_comp.id:
+                    pair_key = (key, min(comp.id, partner_comp.id), max(comp.id, partner_comp.id))
+                    if pair_key not in seen_pairs:
                         seen_pairs.add(pair_key)
                         pro_pairs.append({
                             'comp_a': comp,
@@ -1762,33 +1790,25 @@ def build_gear_report(tournament) -> dict:
         if pk in conflict_pair_ids:
             pair['heat_conflict'] = True
 
-    # --- Gear group size validation ---
-    # For partnered events a gear group should have exactly 2 members (one pair per saw).
-    # Warn when a group for a partnered event has 1 or 3+ members.
-    partnered_event_ids = {str(e.id) for e in pro_events if getattr(e, 'is_partnered', False)}
-    group_warnings: list[dict] = []
-    raw_groups: dict[str, dict] = {}  # group_name -> {event_key, members}
+    # A saw can serve multiple pairs. Flag a lone membership left behind
+    # after edits, but never impose a two-person maximum on equipment.
+    group_warnings = []
+    named_items = {}
     for comp in pro_comps:
         for key, value in comp.get_gear_sharing().items():
-            v = str(value or '').strip()
-            if not v.startswith('group:'):
-                continue
-            gname = v[len('group:'):]
-            if gname not in raw_groups:
-                raw_groups[gname] = {'event_key': key, 'members': []}
-            raw_groups[gname]['members'].append(comp.name)
-    for gname, gdata in raw_groups.items():
-        key = gdata['event_key']
-        members = gdata['members']
-        is_partnered_key = key in partnered_event_ids or key.startswith('category:crosscut')
-        if is_partnered_key and len(members) != 2:
+            raw = str(value or '').strip()
+            if raw.casefold().startswith('group:'):
+                name = raw[6:].strip()
+                named_items.setdefault((key, name), []).append(comp.name)
+    for (key, name), members in named_items.items():
+        if len(members) < 2:
             group_warnings.append({
-                'group_name': gname,
+                'group_name': name,
                 'event_key': key,
                 'event_label': _resolve_pro_event_label(key),
                 'member_count': len(members),
                 'members': members,
-                'issue': f'Expected 2 members (one pair per saw), found {len(members)}.',
+                'issue': 'Only one active member remains. Check who else uses this item.',
             })
 
     # Blank affirmative answers need a person. Auto-parse cannot resolve them.
@@ -1836,7 +1856,7 @@ def build_gear_report(tournament) -> dict:
         'college_constraints': college_constraints,
         'stats': {
             'pairs': len(pro_pairs),
-            'groups': len(pro_groups),
+            'groups': len(pro_groups) + len(named_items),
             'unconfirmed': unconfirmed_count,
             'unresolved': len(pro_unresolved) + len(missing_details),
             'conflicts': len(pro_conflicts),

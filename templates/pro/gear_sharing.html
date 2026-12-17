@@ -473,7 +473,7 @@
                     <label class="form-label form-label-sm">Competitors in Group</label>
                     <select name="competitor_ids" class="form-select form-select-sm" multiple required size="4">
                         {% for c in pro_comps %}
-                        <option value="{{ c.id }}">{{ c.name }}</option>
+                        <option value="{{ c.id }}">{{ c.name }}{% if c.id in ambiguous_ids %} (#{{ c.id }}){% endif %}</option>
                         {% endfor %}
                     </select>
                     <div class="form-text">Hold Ctrl / Cmd to select multiple.</div>
@@ -502,7 +502,7 @@
                     <select name="competitor_id" class="form-select form-select-sm" required>
                         <option value="">-- select --</option>
                         {% for c in pro_comps %}
-                        <option value="{{ c.id }}">{{ c.name }}</option>
+                        <option value="{{ c.id }}">{{ c.name }}{% if c.id in ambiguous_ids %} (#{{ c.id }}){% endif %}</option>
                         {% endfor %}
                     </select>
                 </div>

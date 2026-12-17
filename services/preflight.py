@@ -10,6 +10,7 @@ click-path fix rather than as advisory warnings.
 from __future__ import annotations
 
 import json
+from collections import Counter
 
 from config import DAY_SPLIT_EVENT_NAMES, MAX_CLOSED_EVENTS_PER_ATHLETE
 from models import Event, EventResult, Flight, Heat, Tournament
@@ -561,8 +562,8 @@ def build_preflight_report(tournament: Tournament, saturday_college_event_ids: l
             ),
             'competitor_ids': [c.id for c, _ in over_limit], 'autofix': False,
         })
-    pro_names = {normalize_person_name(c.name) for c in active_pros}
-    college_names = {normalize_person_name(c.name) for c in active_college}
+    pro_names = Counter(normalize_person_name(c.name) for c in active_pros)
+    college_names = Counter(normalize_person_name(c.name) for c in active_college)
 
     unknown_partner_rows = 0
     unresolved_event_key_rows = 0
@@ -635,7 +636,7 @@ def build_preflight_report(tournament: Tournament, saturday_college_event_ids: l
                         self_reference_rows += 1
                         if competitor.name not in self_reference_names:
                             self_reference_names.append(competitor.name)
-                    if partner_norm and partner_norm not in known_names:
+                    if not partner_norm or known_names[partner_norm] != 1:
                         unknown_partner_rows += 1
                         if competitor.name not in unknown_partner_names:
                             unknown_partner_names.append(competitor.name)
@@ -711,7 +712,7 @@ def build_preflight_report(tournament: Tournament, saturday_college_event_ids: l
             'code': 'gear_unknown_partner_names',
             'title': 'Gear-sharing partner names unresolved',
             'detail': (
-                f'{unknown_partner_rows} gear-sharing entry(s) reference blank or unknown partner names'
+                f'{unknown_partner_rows} gear-sharing entry(s) reference blank, unknown or ambiguous partner names'
                 f': {_name_list(unknown_partner_names)}.'
             ),
             'autofix': False,

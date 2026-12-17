@@ -1143,3 +1143,131 @@ def test_stock_saw_does_not_require_a_personal_saw_declaration(db_session):
     generate_event_heats(e)
     assert [set(h.get_stand_assignments().values()) for h in _all_heats_for_event(e.id)] == [{1, 2}] * 2
     assert people[0].gear_sharing_details == 'SHARING'
+
+
+@pytest.mark.parametrize('division', ['college', 'pro'])
+def test_named_borrower_of_a_group_members_saw_cannot_race_the_group(db_session, division):
+    from services.gear_sharing import build_gear_report, complete_one_sided_pairs
+
+    t, e, people, heats = _field(db_session, division=division, count=6, gear={
+        1: 'group:red', 2: 'group:red', 3: 'Cutter 01', 4: 'Cutter 03',
+        5: 'group:blue', 6: 'group:blue',
+    })
+    red = {c.id for c in people[:4]}
+    blue = {c.id for c in people[4:]}
+    assert len(heats) == 4
+    for h in heats:
+        assert len(red.intersection(h.get_competitors())) == 1
+        assert len(blue.intersection(h.get_competitors())) <= 1
+    if division == 'pro':
+        complete_one_sided_pairs(t)
+        db_session.flush()
+        assert people[0].get_gear_sharing()[str(e.id)] == 'group:red'
+        report = build_gear_report(t)
+        assert not report['pro_unresolved']
+        assert not report['pro_conflicts']
+
+
+def test_gear_report_accepts_two_pairs_sharing_one_named_item(db_session):
+    from services.gear_sharing import build_gear_report, create_gear_group
+
+    tournament = _make_tournament(db_session)
+    event = _make_event(db_session, tournament, 'Double Buck', 'pro',
+                        stand_type='saw_hand', is_partnered=True, max_stands=8)
+    people = [_make_pro(db_session, tournament, f'Cutter {i}', event_ids=[event.id]) for i in range(4)]
+    create_gear_group(people, str(event.id), 'one-saw')
+    db_session.flush()
+    report = build_gear_report(tournament)
+    assert report['stats']['unresolved'] == 0
+    assert not report['group_warnings']
+    assert report['stats']['groups'] == 1
+
+
+def test_named_gear_loan_requires_a_unique_active_lender(db_session, auth_client):
+    from services.gear_sharing import build_gear_report, complete_one_sided_pairs
+    from services.heat_generator import HeatGenerationSafetyError
+    from services.preflight import build_preflight_report
+
+    t, e, people, heats = _field(db_session, count=4)
+    first, second, borrower, _ = people
+    first.name = 'Alex Dee'
+    second.name = 'Alex D-ee'
+    borrower.set_gear_sharing(str(e.id), first.name)
+    db_session.commit()
+    original = _rosters(heats)
+    complete_one_sided_pairs(t)
+    assert not first.get_gear_sharing() and not second.get_gear_sharing()
+    assert build_gear_report(t)['stats']['unresolved'] == 1
+    assert 'gear_unknown_partner_names' in {
+        i['code'] for i in build_preflight_report(t)['pre_generation_blocking']
+    }
+    with pytest.raises(HeatGenerationSafetyError, match='gear declaration'):
+        generate_event_heats(e)
+    db_session.rollback()
+    manager = f'/registration/{t.id}/pro/gear-sharing'
+    response = auth_client.post(manager + '/update-ajax', data={
+        'competitor_id': borrower.id, 'event_key': str(e.id), 'partner_name': first.name,
+    })
+    assert response.status_code == 400
+    assert 'group' in response.json['error'].lower()
+    assert _rosters(_all_heats_for_event(e.id)) == original
+    assert not first.get_gear_sharing() and not second.get_gear_sharing()
+    # The operator can select the right people by ID even when names collide.
+    assert auth_client.post(manager + '/group-create', data={
+        'competitor_ids': [first.id, borrower.id], 'event_key': str(e.id), 'group_name': 'saw',
+    }).status_code == 302
+    assert not build_preflight_report(t)['pre_generation_blocking']
+    generate_event_heats(e)
+    assert not second.get_gear_sharing()
+    assert not any({first.id, borrower.id} <= set(h.get_competitors()) for h in e.heats.all())
+
+
+def test_crosscut_declarations_do_not_apply_to_hot_saw(db_session):
+    from services.gear_sharing import event_matches_gear_key
+
+    tournament = _make_tournament(db_session)
+    for label, kind in [('Stock Saw', 'stock_saw'), ('Hot Saw', 'hot_saw')]:
+        event = _make_event(db_session, tournament, label, 'pro', stand_type=kind)
+        assert not event_matches_gear_key(event, 'category:crosscut')
+
+
+@pytest.mark.parametrize('action', ['update', 'update-ajax', 'remove'])
+def test_correcting_a_loan_clears_only_its_old_reciprocal(db_session, auth_client, action):
+    t, e, people, _ = _field(db_session, count=4)
+    lender, borrower, other, replacement = people
+    path = f'/registration/{t.id}/pro/gear-sharing/'
+    key = str(e.id)
+    for user in (borrower, other):
+        assert auth_client.post(path + 'update', data={
+            'competitor_id': user.id, 'event_key': key, 'partner_name': lender.name,
+        }).status_code == 302
+    datum = {'competitor_id': borrower.id, 'event_key': key}
+    if action != 'remove':
+        datum['partner_name'] = replacement.name
+    response = auth_client.post(path + action, data=datum)
+    assert response.status_code == (200 if action == 'update-ajax' else 302)
+    db_session.expire_all()
+    assert lender.get_gear_sharing() == {key: other.name}
+    assert other.get_gear_sharing() == {key: lender.name}
+    if action == 'remove':
+        assert not borrower.get_gear_sharing() and not replacement.get_gear_sharing()
+    else:
+        assert borrower.get_gear_sharing() == {key: replacement.name}
+        assert replacement.get_gear_sharing() == {key: borrower.name}
+
+
+def test_partial_group_cannot_silently_clear_a_pending_answer(db_session, auth_client):
+    from services.gear_sharing import build_gear_report
+
+    t, e, people, _ = _field(db_session, count=3)
+    owner, borrower, third = people
+    borrower.gear_sharing_details = 'SHARING'
+    third.status = 'scratched'
+    db_session.commit()
+    response = auth_client.post(f'/registration/{t.id}/pro/gear-sharing/group-create', data={
+        'competitor_ids': [owner.id, borrower.id, third.id], 'event_key': e.id, 'group_name': 'one-saw',
+    })
+    assert response.status_code == 302
+    db_session.expire_all()
+    assert build_gear_report(t)['missing_details'] == [borrower]
+    assert not any(p.get_gear_sharing() for p in people)

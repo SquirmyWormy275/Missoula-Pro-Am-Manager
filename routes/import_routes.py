@@ -520,16 +520,11 @@ def confirm_pro_entries(tournament_id):
     # click (gear audit fix G5 — 2026-04-07).  Build the lookup once after the
     # main commit so newly imported competitors are present in the tournament.
     try:
-        from services.gear_sharing import (
-            normalize_person_name as _norm,
-        )
-        from services.gear_sharing import (
-            sync_all_gear_for_competitor,
-        )
+        from services.gear_sharing import gear_roster_by_name, sync_all_gear_for_competitor
         all_pro_now = ProCompetitor.query.filter_by(
             tournament_id=tournament_id, status='active'
         ).all()
-        pro_lookup = {_norm(c.name): c for c in all_pro_now}
+        pro_lookup = gear_roster_by_name(all_pro_now)
         # Combine per-entry parses + post-import parses (lookup current rows by id).
         gear_synced_ids = {c.id for c in gear_synced_competitors if getattr(c, 'id', None)}
         synced_set = [c for c in all_pro_now if c.id in gear_synced_ids]

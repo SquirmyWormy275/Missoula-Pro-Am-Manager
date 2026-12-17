@@ -344,7 +344,7 @@ def _validate_event_gear_declarations(
     roster = model.query.filter_by(
         tournament_id=event.tournament_id, status='active',
     ).all()
-    known_names = {normalize_person_name(comp.name) for comp in roster}
+    known_names = Counter(normalize_person_name(comp.name) for comp in roster)
     conflicts = event_gear_conflicts(event, roster, relevant_events)
     invalid = []
 
@@ -383,7 +383,7 @@ def _validate_event_gear_declarations(
             if not partner_names or any(
                 not (partner_norm := normalize_person_name(partner_name))
                 or partner_norm == self_name
-                or partner_norm not in known_names
+                or known_names[partner_norm] != 1
                 for partner_name in partner_names
             ):
                 invalid.append(competitor)

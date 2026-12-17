@@ -40,6 +40,7 @@ from services.flight_builder import (
 from services.gear_sharing import (
     build_name_index,
     confirm_gear_entry,
+    gear_roster_by_name,
     needs_gear_review,
     normalize_person_name,
     resolve_partner_name,
@@ -925,7 +926,7 @@ def update_pro_events(tournament_id, competitor_id):
     # Write reciprocals and clear removed gear entries on partner competitors.
     from services.gear_sharing import sync_all_gear_for_competitor
     all_pro_comps = ProCompetitor.query.filter_by(tournament_id=tournament.id, status='active').all()
-    pro_comps_by_norm = {normalize_person_name(c.name): c for c in all_pro_comps}
+    pro_comps_by_norm = gear_roster_by_name(all_pro_comps)
     sync_all_gear_for_competitor(competitor, pro_comps_by_norm, old_gear=old_gear)
 
     log_action('pro_events_updated', 'pro_competitor', competitor.id, {
@@ -962,11 +963,13 @@ def pro_gear_manager(tournament_id):
     college_comps = CollegeCompetitor.query.filter_by(
         tournament_id=tournament_id, status='active'
     ).order_by(CollegeCompetitor.name).all()
+    roster = gear_roster_by_name(pro_comps)
     return render_template(
         'pro/gear_sharing.html',
         tournament=tournament,
         report=report,
         gear_groups=gear_groups,
+        ambiguous_ids={c.id for c in pro_comps if roster.get(normalize_person_name(c.name)) is None},
         pro_comps=pro_comps,
         pro_events=pro_events,
         college_events=college_events,
@@ -1036,6 +1039,33 @@ def pro_gear_sync_heats(tournament_id):
     return redirect(url_for('registration.pro_gear_manager', tournament_id=tournament_id))
 
 
+def _record_gear_edit(competitor, event_key, partner_name, pro_events):
+    """Apply the same checks to inline and full form edits. Caller commits."""
+    from services.gear_sharing import sync_all_gear_for_competitor, sync_gear_bidirectional
+
+    roster = gear_roster_by_name(ProCompetitor.query.filter_by(
+        tournament_id=competitor.tournament_id, status='active',
+    ).all())
+    previous = competitor.get_gear_sharing()
+    if partner_name:
+        partner_key = normalize_person_name(partner_name)
+        if partner_key not in roster:
+            raise ValueError('Enter the exact name of an active competitor in this tournament.')
+        partner = roster[partner_key]
+        if partner is None or roster.get(normalize_person_name(competitor.name)) is None:
+            raise ValueError('A name is ambiguous. Select the intended people by ID in Create Gear Group.')
+        if partner.id == competitor.id:
+            raise ValueError('Choose a different competitor for the loan.')
+        sync_gear_bidirectional(competitor, partner, event_key)
+        confirm_gear_entry(competitor, event_key, pro_events)
+    else:
+        remaining = {key: value for key, value in previous.items() if key != event_key}
+        competitor.gear_sharing = json.dumps(remaining)
+    if event_key in previous:
+        # A deleted or replaced loan must not survive on the old lender.
+        sync_all_gear_for_competitor(competitor, roster, old_gear={event_key: previous[event_key]})
+
+
 @registration_bp.route('/<int:tournament_id>/pro/gear-sharing/update', methods=['POST'])
 @serialize_sqlite_schedule_writer
 def pro_gear_update(tournament_id):
@@ -1074,40 +1104,18 @@ def pro_gear_update(tournament_id):
         flash('No event key specified.', 'error')
         return redirect(url_for('registration.pro_gear_manager', tournament_id=tournament_id))
 
-    from services.gear_sharing import (
-        normalize_gear_key_to_event_id,
-        normalize_person_name,
-        sync_gear_bidirectional,
-    )
+    from services.gear_sharing import normalize_gear_key_to_event_id
     pro_events = Event.query.filter_by(tournament_id=tournament_id, event_type='pro').all()
     event_key = normalize_gear_key_to_event_id(raw_event_key, pro_events)
 
-    sharing = competitor.get_gear_sharing()
+    try:
+        _record_gear_edit(competitor, event_key, partner_name, pro_events)
+    except ValueError as exc:
+        db.session.rollback()
+        flash(str(exc), 'error')
+        return redirect(url_for('registration.pro_gear_manager', tournament_id=tournament_id))
     if partner_name:
-        partner_norm = normalize_person_name(partner_name)
-        # Find partner on active roster for bidirectional sync.
-        partner_comp = next(
-            (c for c in ProCompetitor.query.filter_by(
-                tournament_id=tournament_id, status='active').all()
-             if normalize_person_name(c.name) == partner_norm),
-            None,
-        )
-        if partner_comp and partner_comp.id != competitor.id:
-            sync_gear_bidirectional(competitor, partner_comp, event_key)
-            confirm_gear_entry(competitor, event_key, pro_events)
-            flash(
-                f'Gear sharing set: {competitor.name} + {partner_comp.name}'
-                f' (key "{event_key}") — reciprocal written.',
-                'success',
-            )
-        else:
-            sharing[event_key] = partner_name
-            competitor.gear_sharing = json.dumps(sharing)
-            flash(
-                f'Gear sharing set: {competitor.name} + {partner_name}'
-                f' (key "{event_key}").',
-                'success',
-            )
+        flash(f'Gear sharing saved for {competitor.name} and {partner_name}.', 'success')
         # Warn when heats already exist for the affected event.
         event_obj = next((e for e in pro_events if str(e.id) == str(event_key)), None)
         if event_obj and event_obj.heats.count() > 0:
@@ -1117,8 +1125,6 @@ def pro_gear_update(tournament_id):
                 'warning',
             )
     else:
-        sharing.pop(event_key, None)
-        competitor.gear_sharing = json.dumps(sharing)
         flash(f'Gear sharing entry removed for {competitor.name} (key "{event_key}").', 'info')
 
     db.session.commit()
@@ -1150,31 +1156,15 @@ def pro_gear_update_ajax(tournament_id):
     if not raw_event_key:
         return jsonify({'ok': False, 'error': 'No event key specified'}), 400
 
-    from services.gear_sharing import (
-        normalize_gear_key_to_event_id,
-        normalize_person_name,
-        sync_gear_bidirectional,
-    )
+    from services.gear_sharing import normalize_gear_key_to_event_id
     pro_events = Event.query.filter_by(tournament_id=tournament_id, event_type='pro').all()
     event_key = normalize_gear_key_to_event_id(raw_event_key, pro_events)
 
-    sharing = competitor.get_gear_sharing()
-    if partner_name:
-        partner_norm = normalize_person_name(partner_name)
-        partner_comp = ProCompetitor.query.filter_by(tournament_id=tournament_id, status='active').all()
-        partner_comp = next(
-            (c for c in partner_comp if normalize_person_name(c.name) == partner_norm),
-            None
-        )
-        if partner_comp and partner_comp.id != competitor.id:
-            sync_gear_bidirectional(competitor, partner_comp, event_key)
-            confirm_gear_entry(competitor, event_key, pro_events)
-        else:
-            sharing[event_key] = partner_name
-            competitor.gear_sharing = json.dumps(sharing)
-    else:
-        sharing.pop(event_key, None)
-        competitor.gear_sharing = json.dumps(sharing)
+    try:
+        _record_gear_edit(competitor, event_key, partner_name, pro_events)
+    except ValueError as exc:
+        db.session.rollback()
+        return jsonify({'ok': False, 'error': str(exc)}), 400
 
     try:
         db.session.commit()
@@ -1191,9 +1181,10 @@ def pro_gear_update_ajax(tournament_id):
 
 
 @registration_bp.route('/<int:tournament_id>/pro/gear-sharing/remove', methods=['POST'])
+@serialize_sqlite_schedule_writer
 def pro_gear_remove(tournament_id):
     """Remove a gear-sharing entry from a pro competitor."""
-    db.get_or_404(Tournament, tournament_id)
+    lock_tournament_schedule(db.get_or_404(Tournament, tournament_id))
     try:
         competitor_id = int(request.form.get('competitor_id', ''))
     except (TypeError, ValueError):
@@ -1208,8 +1199,7 @@ def pro_gear_remove(tournament_id):
     event_key = (request.form.get('event_key') or '').strip()
     sharing = competitor.get_gear_sharing()
     if event_key in sharing:
-        del sharing[event_key]
-        competitor.gear_sharing = json.dumps(sharing)
+        _record_gear_edit(competitor, event_key, '', [])
         db.session.commit()
         invalidate_tournament_caches(tournament_id)
         log_action('gear_sharing_removed', 'pro_competitor', competitor_id, {'event_key': event_key})
@@ -1372,7 +1362,7 @@ def pro_gear_parse_confirm(tournament_id):
     all_pro_comps = ProCompetitor.query.filter_by(
         tournament_id=tournament_id, status='active'
     ).all()
-    pro_comps_by_norm = {normalize_person_name(c.name): c for c in all_pro_comps}
+    pro_comps_by_norm = gear_roster_by_name(all_pro_comps)
 
     try:
         rows = build_parse_review(tournament)
