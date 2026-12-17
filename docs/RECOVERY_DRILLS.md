@@ -10,14 +10,14 @@ are not production restoration, provider failover, PITR or race-day certificatio
 
 ## Setup and one reproduction route
 
-Use a clean checkout, Python 3.10, PostgreSQL server/client executables of the
+Use a clean checkout, Python 3.11.18, PostgreSQL server/client executables of the
 same major, and Linux `unshare`, `ip`, flock and pidfd support. Run as a normal
 user with permission to create a private user/network namespace. Installation
 is a separate network-enabled preparation step; no host packages or services
 are automatically changed by the runner.
 
 ```bash
-python3.10 -m venv .venv
+python3.11 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt -r requirements-shadow-verifier.txt
 .venv/bin/python scripts/recovery_drills.py doctor --pg-bin /usr/lib/postgresql/16/bin
 .venv/bin/python scripts/recovery_drills.py list
@@ -82,8 +82,15 @@ contract gate separate:
 ```
 
 The ordinary dependency remains STRATHMARK commit
-`da5c44d07311b226c1e9842104477efaf61253fa`. No consumer pin, profile authority,
-prediction algorithm or official shadow-mark writer is changed by this lab.
+`c382b3f4e719a8621a373e3fa2ec2400bdb9ecd4`, as pinned in `requirements.txt`.
+The R08 fixture repair changes no consumer pin, profile authority,
+prediction algorithm or official shadow-mark writer.
+
+The [December 17 R08 rehearsal](evidence/shadow-delivery-20261217.md) passed all
+12 checks and cleanup against disposable PostgreSQL. Its fixture assigns only
+the synthetic judge to the new shadow tournament before real authorization runs;
+the other users retain their original scopes. This is local process/restore
+evidence against a controlled receiver, not remote or production qualification.
 
 ## Transaction and evidence boundaries
 

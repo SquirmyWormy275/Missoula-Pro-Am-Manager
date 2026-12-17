@@ -23,7 +23,7 @@ in the changelog. No schema migration is introduced by these fixes.
 
 | Component | Technology |
 |-----------|------------|
-| Backend | Python 3.10+ / Flask 3.1 |
+| Backend | Python 3.11.18 / Flask 3.1 |
 | Database | SQLite (via SQLAlchemy 2.0) |
 | Migrations | Flask-Migrate 4.0.7 (Alembic) |
 | Forms / CSRF | Flask-WTF 1.2.2 |
@@ -470,7 +470,11 @@ event.payouts = {"1": 500, "2": 300, "3": 200, "4": 100}
 
 ### Prerequisites
 
-- **Python 3.10 (exact minor version — match production)**. Railway runs Python 3.10. Newer locally-installed Python (3.11, 3.12, 3.13) parses syntax that production rejects (notably PEP 701 f-string features lifted in 3.12+) and silently passes every local gate before failing at the Railway pre-deploy step. Pin via `pyenv install 3.10.13 && pyenv local 3.10.13`, or via `mise` / `uv` reading the project's `.python-version`. Verify any `*.py` change against prod's grammar with `python -c "import ast; ast.parse(open('FILE').read(), feature_version=(3,10))"` regardless of the locally-installed interpreter. See [`docs/solutions/build-errors/railway-python-310-fstring-backslash-deploy-failure-2026-04-23.md`](docs/solutions/build-errors/railway-python-310-fstring-backslash-deploy-failure-2026-04-23.md) for the V2.14.10 incident that motivated this.
+- **Python 3.11.18**. Use the version in `.python-version` for local work,
+  application CI and the next deployment candidate. Recreate the virtual
+  environment and verify `python --version` before installing dependencies.
+  Python 3.12 and later accept f-string syntax that 3.11 rejects. See the
+  [earlier deployment incident](docs/solutions/build-errors/railway-python-310-fstring-backslash-deploy-failure-2026-04-23.md).
 - pip
 
 ### Installation
