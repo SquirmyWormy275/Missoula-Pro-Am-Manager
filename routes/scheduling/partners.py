@@ -27,6 +27,9 @@ from services.partner_matching import (
     partner_claim_digest,
 )
 from services.partner_matching import (
+    partner_repair_is_locked as _partner_repair_is_locked,
+)
+from services.partner_matching import (
     set_partner_bidirectional as _set_partner_bidirectional,
 )
 
@@ -179,16 +182,6 @@ def _is_current_partner_repair(event, competitor, competitor_type):
     return any(
         case['competitor'].id == competitor.id
         for case in get_partner_repair_cases(event)
-    )
-
-
-def _partner_repair_is_locked(event):
-    """Return whether scoring or finalization has made pairs historical."""
-    return (
-        event.status == "completed"
-        or event.is_finalized
-        or EventResult.query.filter_by(event_id=event.id, status="completed").first()
-        is not None
     )
 
 

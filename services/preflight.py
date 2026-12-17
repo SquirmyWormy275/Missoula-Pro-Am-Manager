@@ -771,7 +771,7 @@ def build_preflight_report(tournament: Tournament, saturday_college_event_ids: l
             'title': 'Gear-sharing and partner fields disagree',
             'detail': (
                 f'{partner_mismatch_rows} entry(s) have different names in gear_sharing vs. partners for the same event'
-                f': {_name_list(partner_mismatch_names)}. Use Auto-Populate Partners in the Gear Sharing Manager to sync.'
+                f': {_name_list(partner_mismatch_names)}. Confirm the team in the partner queue and correct the gear entry.'
             ),
             'autofix': False,
         })

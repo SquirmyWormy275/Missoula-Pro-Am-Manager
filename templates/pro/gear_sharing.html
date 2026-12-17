@@ -48,15 +48,15 @@
             <!-- Auto-populate partner fields from gear sharing -->
             <form method="POST"
                   action="{{ url_for('registration.pro_gear_auto_partners', tournament_id=tournament.id) }}"
-                  data-confirm="Copy gear-sharing entries into partner fields for partnered events?">
+                  data-confirm="Fill empty partner fields from matching USING confirmations? Existing teams and equipment loans stay in place.">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <button type="submit" class="btn btn-outline-primary btn-sm">Auto-Populate Partners</button>
+                <button type="submit" class="btn btn-outline-primary btn-sm">Apply Confirmed Partners</button>
             </form>
 
             <!-- Cleanup scratched competitors' gear entries -->
             <form method="POST"
                   action="{{ url_for('registration.pro_gear_cleanup_scratched', tournament_id=tournament.id) }}"
-                  data-confirm="Remove all gear-sharing entries referencing scratched competitors?">
+                  data-confirm="Remove scratched names and keep remaining borrowers of the same item linked?">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <button type="submit" class="btn btn-outline-secondary btn-sm">Cleanup Scratched</button>
             </form>
@@ -78,13 +78,13 @@
             </form>
 
             <!-- Sync / fix heat conflicts -->
-            {% if report.stats.conflicts > 0 %}
+            {% if report.pro_conflicts %}
             <form method="POST"
                   action="{{ url_for('registration.pro_gear_sync_heats', tournament_id=tournament.id) }}"
-                  data-confirm="Attempt to auto-fix {{ report.stats.conflicts }} gear conflict(s) by swapping competitors between heats?">
+                  data-confirm="Try to move whole entries between pending pro heats to resolve {{ report.pro_conflicts|length }} conflict(s)?">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <button type="submit" class="btn btn-danger btn-sm">
-                    Sync Heat Conflicts ({{ report.stats.conflicts }})
+                    Sync Heat Conflicts ({{ report.pro_conflicts|length }} pro)
                 </button>
             </form>
             {% else %}
@@ -92,7 +92,7 @@
                   action="{{ url_for('registration.pro_gear_sync_heats', tournament_id=tournament.id) }}"
                   data-confirm="Scan all pro heats for gear conflicts?">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <button type="submit" class="btn btn-outline-secondary btn-sm">Sync Heats</button>
+                <button type="submit" class="btn btn-outline-secondary btn-sm">Sync Pro Heats</button>
             </form>
             {% endif %}
         </div>
@@ -209,6 +209,20 @@
             </table>
         </div>
     </div>
+    {% endif %}
+
+    {% if report.college_conflicts %}
+    <section class="alert alert-danger mb-4">
+        <h2 class="h5">College heat conflicts</h2>
+        <p>Move a complete entry or rebuild the pending event. Check both courses before printing.</p>
+        <ul class="mb-0">
+        {% for row in report.college_conflicts %}
+            <li><a class="alert-link" href="{{ url_for('scheduling.event_heats', tournament_id=tournament.id, event_id=row.event.id) }}">
+                {{ row.event.display_name }}, Heat {{ row.heat.heat_number }}, Run {{ row.heat.run_number }}</a>
+                · {{ row.comp_a.display_name }} and {{ row.comp_b.display_name }}</li>
+        {% endfor %}
+        </ul>
+    </section>
     {% endif %}
 
     <!-- Gear group size warnings -->
@@ -359,6 +373,7 @@
                                 {% endif %}
                             </td>
                             <td>
+                                {% if group.members|length == 2 and group.event_keys|length == 1 %}
                                 <div class="btn-group btn-group-sm">
                                     <button type="button" class="btn btn-outline-secondary btn-sm"
                                             data-bs-toggle="modal" data-bs-target="#editGearModal"
@@ -366,10 +381,13 @@
                                             data-competitor-name="{{ group.members[0].name }}"
                                             data-event-key="{{ group.event_keys|list|first }}"
                                             data-event-label="{{ group.event_label }}"
-                                            data-partner="{{ group.members[1].name if group.members|length > 1 else '' }}">
+                                            data-partner="{{ group.members[1].name }}">
                                         Edit
                                     </button>
                                 </div>
+                                {% else %}
+                                <a href="#edit-gear-entry" class="btn btn-sm btn-outline-secondary">Edit a loan</a>
+                                {% endif %}
                             </td>
                         </tr>
                         {% endfor %}
@@ -380,7 +398,20 @@
     </div>
     {% endif %}
 
-    {% if not report.pro_groups and not report.pro_unresolved and not report.missing_details and not gear_groups %}
+    {% if report.confirmations %}
+    <details class="mb-4">
+        <summary>Partner confirmations ({{ report.confirmations|length }})</summary>
+        <p>These athletes marked USING for a partnered event. Verify their teams before generating heats.</p>
+        <ul>
+        {% for row in report.confirmations %}
+            <li>{{ row.event_label }} · {{ row.comp_a.name }} and {{ row.comp_b.name }}</li>
+        {% endfor %}
+        </ul>
+    </details>
+    {% endif %}
+
+    {% if not report.pro_groups and not report.pro_unresolved and not report.missing_details
+          and not report.named_groups and not report.confirmations %}
     <div class="alert alert-info mb-4">
         No pro gear-sharing entries found for this tournament.
         {% if report.unparsed_count > 0 %}
@@ -391,10 +422,10 @@
     {% endif %}
 
     <!-- Named Gear Groups (explicit group: entries — multiple pairs sharing one piece of equipment) -->
-    {% if gear_groups %}
+    {% if report.named_groups %}
     <div class="card mb-4">
         <div class="card-header d-flex justify-content-between align-items-center">
-            <h6 class="mb-0">Named Gear Groups ({{ gear_groups|length }})</h6>
+            <h6 class="mb-0">Named Gear Groups ({{ report.named_groups|length }})</h6>
             <button class="btn btn-sm btn-outline-secondary" type="button"
                     data-bs-toggle="collapse" data-bs-target="#gearGroupsBody">
                 Toggle
@@ -407,24 +438,26 @@
                         <tr>
                             <th>Group Name</th>
                             <th>Members</th>
-                            <th>Event Key</th>
+                            <th>Event</th>
                             <th>Actions</th>
                         </tr>
                     </thead>
                     <tbody>
-                        {% for gname, members in gear_groups.items() %}
-                        <tr>
-                            <td><strong>{{ gname }}</strong></td>
-                            <td>{{ members|map(attribute='competitor')|map(attribute='name')|join(', ') }}</td>
-                            <td><code>{{ members[0].event_key if members else '' }}</code></td>
+                        {% for group in report.named_groups %}
+                        <tr class="{{ 'table-danger' if group.heat_conflict else '' }}">
+                            <td><strong>{{ group.name }}</strong>
+                                {% if group.heat_conflict %}<span class="badge bg-danger">Conflict</span>{% endif %}
+                            </td>
+                            <td>{{ group.members|map(attribute='name')|join(', ') }}</td>
+                            <td>{{ group.event_label }}</td>
                             <td>
                                 <form method="POST"
                                       action="{{ url_for('registration.pro_gear_group_remove', tournament_id=tournament.id) }}"
                                       class="d-inline"
-                                      data-confirm="Remove all members from gear group {{ gname }}?">
+                                      data-confirm="Remove all members of {{ group.name }} for {{ group.event_label }}?">
                                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                                    <input type="hidden" name="group_name" value="{{ gname }}">
-                                    <input type="hidden" name="event_key" value="{{ members[0].event_key if members else '' }}">
+                                    <input type="hidden" name="group_name" value="{{ group.name }}">
+                                    <input type="hidden" name="event_key" value="{{ group.event_key }}">
                                     <input type="hidden" name="remove_all" value="on">
                                     <button type="submit" class="btn btn-outline-danger btn-sm">Remove Group</button>
                                 </form>
@@ -438,30 +471,32 @@
     </div>
     {% endif %}
 
-    <!-- Create Gear Group -->
-    <div class="card mb-4" id="create-gear-group">
+    {% macro group_form(division, events, competitors, endpoint) %}
+    {% set college = division == 'college' %}
+    <div class="card mb-4" id="{{ 'create-college-gear-group' if college else 'create-gear-group' }}">
         <div class="card-header">
-            <h6 class="mb-0">Create Gear Group</h6>
+            <h6 class="mb-0">{{ 'Create College Gear Group' if college else 'Create Gear Group' }}</h6>
         </div>
         <div class="card-body">
             <p class="text-muted small mb-3">
                 Choose one item and select everyone who uses it, including the owner.
                 Separate entries use different heats. Confirmed partners cutting together share one stand.
+                This replaces the selected athletes’ entry for this event.
             </p>
-            <form method="POST" action="{{ url_for('registration.pro_gear_group_create', tournament_id=tournament.id) }}"
+            <form method="POST" action="{{ url_for(endpoint, tournament_id=tournament.id) }}"
                   class="row g-3">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <div class="col-md-3">
                     <label class="form-label form-label-sm">Group Name</label>
                     <input type="text" name="group_name" class="form-control form-control-sm"
                            placeholder="e.g. saw_1" required>
-                    <div class="form-text">Short identifier, no spaces.</div>
+                    <div class="form-text">Use a different name for each physical item{% if college %}, e.g. UM-A-red{% endif %}.</div>
                 </div>
                 <div class="col-md-3">
                     <label class="form-label form-label-sm">Event</label>
                     <select name="event_key" class="form-select form-select-sm" required>
                         <option value="">-- select --</option>
-                        {% for e in pro_events %}
+                        {% for e in events %}
                         <option value="{{ e.id }}">{{ e.display_name }}</option>
                         {% endfor %}
                         <option value="category:crosscut">Category: Crosscut / Handsaw</option>
@@ -472,8 +507,8 @@
                 <div class="col-md-4">
                     <label class="form-label form-label-sm">Competitors in Group</label>
                     <select name="competitor_ids" class="form-select form-select-sm" multiple required size="4">
-                        {% for c in pro_comps %}
-                        <option value="{{ c.id }}">{{ c.name }}{% if c.id in ambiguous_ids %} (#{{ c.id }}){% endif %}</option>
+                        {% for c in competitors %}
+                        <option value="{{ c.id }}">{{ c.display_name if college else c.name }}{% if college or c.id in ambiguous_ids %} (#{{ c.id }}){% endif %}</option>
                         {% endfor %}
                     </select>
                     <div class="form-text">Hold Ctrl / Cmd to select multiple.</div>
@@ -484,6 +519,9 @@
             </form>
         </div>
     </div>
+
+    {% endmacro %}
+    {{ group_form('pro', pro_events, pro_comps, 'registration.pro_gear_group_create') }}
 
     <!-- Add / Update Gear Entry -->
     <div class="card mb-4" id="edit-gear-entry">
@@ -535,6 +573,10 @@
             </form>
         </div>
     </div>
+
+    {% if college_comps and college_events %}
+    {{ group_form('college', college_events, college_comps, 'registration.college_gear_group_create') }}
+    {% endif %}
 
     <!-- College gear constraints (with inline edit/remove) -->
     {% if report.college_constraints or (college_comps is defined and college_comps) %}
@@ -646,7 +688,10 @@
                     <div class="col-md-3">
                         <label class="form-label form-label-sm">Partner Name</label>
                         <input type="text" name="partner_name" class="form-control form-control-sm"
-                               placeholder="Partner name" required>
+                               placeholder="Exact name as registered" list="collegeGearPeople" required>
+                        <datalist id="collegeGearPeople">
+                            {% for c in college_comps %}<option value="{{ c.name }}">{{ c.display_name }}</option>{% endfor %}
+                        </datalist>
                     </div>
                     <div class="col-md-3">
                         <button type="submit" class="btn btn-outline-info btn-sm w-100">Save</button>
@@ -728,7 +773,10 @@
                     <div class="mb-3">
                         <label class="form-label">Gear Partner Name</label>
                         <input type="text" class="form-control" name="partner_name"
-                               id="collegeModalPartnerName" placeholder="Partner name" required>
+                               id="collegeModalPartnerName" placeholder="Exact name as registered" list="collegeGearPeople" required>
+                        <datalist id="collegeGearPeople">
+                            {% for c in college_comps %}<option value="{{ c.name }}">{{ c.display_name }}</option>{% endfor %}
+                        </datalist>
                     </div>
                 </div>
                 <div class="modal-footer">
