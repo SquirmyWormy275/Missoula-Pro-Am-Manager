@@ -146,7 +146,9 @@
 <h2>Partner confirmations</h2>
 <ul>
     {% for row in report.confirmations %}
-    <li>{{ row.event_label }} · {{ row.comp_a.name }} and {{ row.comp_b.name }}</li>
+    <li>{{ row.event_label }} · {{ row.comp_a.name }} and {{ row.comp_b.name }}
+                {% if row.reciprocal %}· Both declared USING{% else %}· Only {{ row.comp_a.name }} declared USING{% endif %}
+            </li>
     {% endfor %}
 </ul>
 {% endif %}

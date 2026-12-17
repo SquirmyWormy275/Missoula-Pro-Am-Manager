@@ -40,7 +40,7 @@
             <!-- Complete all one-sided pairs -->
             <form method="POST"
                   action="{{ url_for('registration.pro_gear_complete_pairs', tournament_id=tournament.id) }}"
-                  data-confirm="Write reciprocal entries for all one-sided gear pairs?">
+                  data-confirm="Mirror one-sided loans where possible? Partner confirmations and named equipment groups stay unchanged.">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <button type="submit" class="btn btn-outline-primary btn-sm">Complete All Pairs</button>
             </form>
@@ -360,7 +360,7 @@
                             <td>{{ group.event_label }}</td>
                             <td>
                                 {% if group.has_unconfirmed %}
-                                <span class="badge bg-warning text-dark" title="Some members in this group have unconfirmed (one-sided) entries. Use Complete All Pairs to write both sides.">Unconfirmed</span>
+                                <span class="badge bg-warning text-dark" title="Some loans were recorded by one person. Verify the item and borrowers with them.">Unconfirmed</span>
                                 {% else %}
                                 <span class="badge bg-success">Confirmed</span>
                                 {% endif %}
@@ -404,7 +404,9 @@
         <p>These athletes marked USING for a partnered event. Verify their teams before generating heats.</p>
         <ul>
         {% for row in report.confirmations %}
-            <li>{{ row.event_label }} · {{ row.comp_a.name }} and {{ row.comp_b.name }}</li>
+            <li>{{ row.event_label }} · {{ row.comp_a.name }} and {{ row.comp_b.name }}
+                {% if row.reciprocal %}· Both declared USING{% else %}· Only {{ row.comp_a.name }} declared USING{% endif %}
+            </li>
         {% endfor %}
         </ul>
     </details>

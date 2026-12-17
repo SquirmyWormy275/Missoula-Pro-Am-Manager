@@ -196,3 +196,96 @@ def test_college_manager_warns_about_new_conflicts_in_existing_heats(db_session,
         html = auth_client.get(f'/registration/{t.id}/pro/gear-sharing' + suffix).get_data(as_text=True)
         assert 'College heat conflicts' in html
         assert 'Heat 1' in html and first.name in html and second.name in html
+
+
+@pytest.mark.parametrize('operation', ['sync', 'complete', 'remove'])
+def test_gear_sync_cannot_confirm_a_team_for_the_other_athlete(db_session, operation):
+    from services.gear_sharing import (
+        build_gear_report,
+        complete_one_sided_pairs,
+        gear_roster_by_name,
+        sync_all_gear_for_competitor,
+    )
+    t = make_tournament(db_session)
+    e = make_event(db_session, t, 'Double Buck', stand_type='saw_hand', is_partnered=True)
+    a, b = [make_pro_competitor(db_session, t, name, events=[e.id]) for name in ['Partner A', 'Partner B']]
+    key = str(e.id)
+    a.set_gear_sharing(key, 'using:' + b.name)
+    if operation == 'sync':
+        sync_all_gear_for_competitor(a, gear_roster_by_name([a, b]))
+    elif operation == 'complete':
+        complete_one_sided_pairs(t)
+    else:
+        sync_all_gear_for_competitor(b, gear_roster_by_name([a, b]), old_gear={key: 'using:' + a.name})
+    assert b.get_gear_sharing() == {}
+    assert a.get_gear_sharing() == {key: 'using:' + b.name}
+    assert auto_populate_partners_from_gear(t)['updated'] == 0
+    report = build_gear_report(t)
+    assert len(report['confirmations']) == 1 and not report['confirmations'][0]['reciprocal']
+
+
+@pytest.mark.parametrize('operation', ['sync', 'complete', 'edit'])
+def test_loan_to_a_rival_preserves_separate_partner_confirmations(db_session, operation):
+    from services.gear_sharing import (
+        build_gear_report,
+        complete_one_sided_pairs,
+        event_gear_conflicts,
+        gear_roster_by_name,
+        sync_all_gear_for_competitor,
+        sync_gear_bidirectional,
+    )
+    t = make_tournament(db_session)
+    e = make_event(db_session, t, 'Double Buck', stand_type='saw_hand', is_partnered=True)
+    people = [make_pro_competitor(db_session, t, name, events=[e.id])
+              for name in ['Partner A', 'Partner B', 'Rival']]
+    a, b, rival = people
+    key = str(e.id)
+    a.set_gear_sharing(key, 'using:' + b.name)
+    b.set_gear_sharing(key, 'using:' + a.name)
+    rival.set_gear_sharing(key, a.name)
+    if operation == 'sync':
+        sync_all_gear_for_competitor(rival, gear_roster_by_name(people))
+    elif operation == 'complete':
+        complete_one_sided_pairs(t)
+    else:
+        sync_gear_bidirectional(rival, a, key)
+    assert a.get_gear_sharing() == {key: 'using:' + b.name}
+    assert b.get_gear_sharing() == {key: 'using:' + a.name}
+    assert event_gear_conflicts(e, people, [e]) == {a.id: {rival.id}, rival.id: {a.id}}
+    assert auto_populate_partners_from_gear(t)['updated'] == 2
+    report = build_gear_report(t)
+    assert len(report['confirmations']) == 1 and report['confirmations'][0]['reciprocal']
+    assert [g['member_count'] for g in report['pro_groups']] == [2]
+
+
+def test_different_equipment_never_confirms_an_unrelated_loan(db_session):
+    from services.gear_sharing import build_gear_report
+
+    t = make_tournament(db_session)
+    hot = make_event(db_session, t, 'Hot Saw', stand_type='hot_saw')
+    cookie = make_event(db_session, t, 'Cookie Stack', stand_type='cookie_stack')
+    a, b = [make_pro_competitor(db_session, t, name, events=[hot.id, cookie.id])
+            for name in ['Saw A', 'Saw B']]
+    a.set_gear_sharing(hot.id, b.name)
+    b.set_gear_sharing(cookie.id, a.name)
+    report = build_gear_report(t)
+    assert len(report['pro_groups']) == report['stats']['unconfirmed'] == 2
+    assert all(group['has_unconfirmed'] for group in report['pro_groups'])
+
+
+@pytest.mark.parametrize('family, category', [
+    ('obstacle_pole', 'category:op_saw'),
+    ('cookie_stack', 'category:cookie_stack'),
+    ('speed_climb', 'category:climbing'),
+])
+def test_report_groups_an_event_and_its_category_together(db_session, family, category):
+    from services.gear_sharing import build_gear_report
+
+    t = make_tournament(db_session)
+    event = make_event(db_session, t, 'Field event', stand_type=family)
+    a, b, c = [make_pro_competitor(db_session, t, name, events=[event.id])
+               for name in ['First', 'Second', 'Third']]
+    a.set_gear_sharing(event.id, b.name)
+    c.set_gear_sharing(category, b.name)
+    report = build_gear_report(t)
+    assert [g['member_count'] for g in report['pro_groups']] == [3]
