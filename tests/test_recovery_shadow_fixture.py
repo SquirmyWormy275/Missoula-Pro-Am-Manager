@@ -1,7 +1,6 @@
 """The shadow drill assigns its real judge only to its synthetic tournament."""
 
 import json
-from pathlib import Path
 
 import pytest
 
@@ -9,18 +8,19 @@ from database import db
 from models import ShadowSettlementOutbox, Tournament, User
 from recovery_drills.shadow import seed_shadow
 from recovery_drills.worker import seed
-from tests.db_test_utils import create_test_app
+from tests.db_test_utils import create_test_app, drop_test_db
 
 
 @pytest.fixture()
 def app():
-    application, path = create_test_app(use_migrations=True)
+    application, db_handle = create_test_app(use_migrations=True)
     try:
         yield application
     finally:
         with application.app_context():
             db.session.remove()
-        Path(path).unlink(missing_ok=True)
+            db.engine.dispose()
+        drop_test_db(db_handle)
 
 
 def test_shadow_seed_uses_exact_tournament_authority(app, monkeypatch, tmp_path):
@@ -52,11 +52,17 @@ def test_shadow_seed_uses_exact_tournament_authority(app, monkeypatch, tmp_path)
         assert json.loads(outbox.payload_json) == result['payload']
 
 
-def test_shadow_seed_refuses_an_unexpected_actor(app, tmp_path):
+@pytest.mark.parametrize(('field', 'value'), [
+    ('username', 'not-the-synthetic-judge'),
+    ('role', User.ROLE_ADMIN),
+    ('is_active_user', False),
+    ('tournament_id', None),
+])
+def test_shadow_seed_refuses_an_unexpected_actor(app, tmp_path, field, value):
     seed(app)
     with app.app_context():
         actor = db.session.get(User, 1)
-        actor.username = 'not-the-synthetic-judge'
+        setattr(actor, field, value)
         db.session.commit()
         before = [(t.id, t.name) for t in db.session.query(Tournament)]
         scope = actor.tournament_id
