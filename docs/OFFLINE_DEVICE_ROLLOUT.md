@@ -79,10 +79,14 @@ for the event. A local JavaScript harness does not replace this exercise.
 3. Record a synthetic heat score offline. Reload/reopen that page and confirm
    the pending score remains. Local pending/provisional results are not proof
    that the server has committed official results.
-4. Reconnect, authenticate again as the original account if necessary, and open
-   **Offline Ops**. Export the queue, then sync. Verify the expected official
-   result and that the accepted entry leaves the queue. Record the request ID
-   and receipt outcome in the restricted rehearsal evidence.
+4. While still disconnected, close all Pro-Am tabs; the queue stays in browser
+   storage. Reconnect, authenticate again as the original account if necessary,
+   and freshly open **Offline Ops**. Export the queue before clicking **Sync
+   All**, and keep the heat-entry tabs closed until the export is saved. Existing
+   heat-entry and Offline Ops tabs automatically try to sync on reconnection;
+   leaving them open can consume an accepted queue before this rehearsal export.
+   Verify the expected official result and that the accepted entry leaves the
+   queue. Record the request ID and receipt outcome in restricted evidence.
 5. Import the retained copy under the same account and retry its identical
    request. Confirm one stored result and one saved-score audit effect, then
    an accepted duplicate receipt, with no second score mutation. Never edit the
