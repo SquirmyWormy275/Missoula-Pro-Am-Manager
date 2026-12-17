@@ -22,7 +22,7 @@ from models import Event, Flight, Heat, HeatAssignment, Tournament
 logger = logging.getLogger(__name__)
 
 
-# Global fallback spacing (used for unknown stand types and college heats)
+# Global fallback spacing for stand types without a specific tier.
 MIN_HEAT_SPACING = 4
 TARGET_HEAT_SPACING = 5
 
@@ -108,7 +108,7 @@ def get_last_lh_flight_warnings(tournament_id: int) -> list[dict]:
     """
     return list(_last_lh_flight_warnings.get(int(tournament_id), []))
 
-# How many independent greedy passes to run; best result is kept.
+# Ordinary passes before retrying unresolved field, recovery and dummy conflicts.
 N_OPTIMIZATION_PASSES = 5
 
 # Per-stand-type spacing tiers: (min_spacing, target_spacing).
@@ -291,12 +291,9 @@ def build_pro_flights(tournament: Tournament, num_flights: int = None, commit: b
     """
     Build flights for pro competition with event variety and competitor spacing.
 
-    Flights mix heats from different events to keep crowd engaged while
-    ensuring competitors have adequate rest between their events.
-
-    Springboard heats naturally open each flight via a large scoring bonus.
-    Hot Saw heats receive a bonus when placed as the flight closer.
-    The greedy algorithm runs N_OPTIMIZATION_PASSES times and keeps the best result.
+    Compare orders in both directions, then check recovery in show order.
+    Springboard openers and Hot Saw closers earn a bonus. Athlete recovery
+    and equipment reset targets may still require a judge's review.
 
     Args:
         tournament: Tournament to build flights for

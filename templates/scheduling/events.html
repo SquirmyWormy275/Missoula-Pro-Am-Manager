@@ -1376,8 +1376,8 @@ document.addEventListener('DOMContentLoaded', function() {
             var action = clickedBtn ? clickedBtn.value : 'build';
 
             var stepSets = {
-                'generate_all': ['Generating college heats', 'Generating pro heats', 'Distributing competitors', 'Building pro flights', 'Enforcing spacing constraints', 'Inserting springboard openers', 'Integrating spillover', 'Finishing up'],
-                'rebuild_flights': ['Clearing existing flights', 'Re-queuing pro heats', 'Optimizing heat order', 'Enforcing spacing constraints', 'Inserting springboard openers', 'Integrating spillover', 'Finishing up'],
+                'generate_all': ['Generating college heats', 'Generating pro heats', 'Distributing competitors', 'Building pro flights', 'Checking recovery gaps', 'Considering Springboard openers', 'Integrating spillover', 'Finishing up'],
+                'rebuild_flights': ['Clearing existing flights', 'Re-queuing pro heats', 'Optimizing heat order', 'Checking recovery gaps', 'Considering Springboard openers', 'Integrating spillover', 'Finishing up'],
             };
             var steps = stepSets[action] || ['Processing', 'Finishing up'];
 
