@@ -1106,12 +1106,43 @@ def complete_one_sided_pairs(tournament) -> dict:
     return {'completed': completed}
 
 
+def active_loan_keys(roster, events) -> set[tuple[int, str]]:
+    """Keep declarations that separate two entrants, even on a lender's row.
+
+    A Double Buck saw may also be used in Single Buck. The lender may not
+    compete at all. Use the scheduler's conflict graph before pruning either
+    division's declarations. Partner confirmations remain event-specific.
+    """
+    by_id = {person.id: person for person in roster}
+    entered = {
+        person.id: {str(value).strip().casefold() for value in person.get_events_entered()}
+        for person in roster
+    }
+    protected = set()
+    for event in events:
+        if is_no_constraint_event(event):
+            continue
+        labels = {str(event.id), event.name.casefold(), event.display_name.casefold()}
+        starters = {cid for cid, entries in entered.items() if entries & labels}
+        if len(starters) < 2:
+            continue
+        relevant = [event, *get_family_events(event, events)]
+        for cid, neighbors in event_gear_conflicts(event, roster, events).items():
+            if len(starters.intersection(neighbors | {cid})) < 2:
+                continue
+            for key, value in by_id[cid].get_gear_sharing().items():
+                if not is_using_value(value) and any(event_matches_gear_key(e, key) for e in relevant):
+                    protected.add((cid, key))
+    return protected
+
+
 def cleanup_non_enrolled_gear_entries(tournament) -> dict:
     """
     Remove gear-sharing entries pointing at events the competitor is not
     enrolled in. Handles both direct event-id keys (e.g. "82") and category
     keys (e.g. "category:crosscut") — a category key is pruned only when the
-    competitor is enrolled in zero events of that category.
+    competitor is enrolled in zero events of that category. Preserve any
+    links that still separate other entrants or a related event's borrowers.
 
     Does NOT touch USING-prefixed values on an event the competitor IS in;
     the prefix is left as-is so partnered-confirmation semantics survive.
@@ -1132,6 +1163,7 @@ def cleanup_non_enrolled_gear_entries(tournament) -> dict:
     def _scan(rows, relevant_events):
         nonlocal cleaned_total
         local_cleaned = 0
+        protected = None
         for comp in rows:
             gear = comp.get_gear_sharing() if hasattr(comp, 'get_gear_sharing') else {}
             if not isinstance(gear, dict) or not gear:
@@ -1154,7 +1186,9 @@ def cleanup_non_enrolled_gear_entries(tournament) -> dict:
                     or e.display_name in entered_vals
                     for e in matching
                 )
-                if enrolled:
+                if not enrolled and protected is None:
+                    protected = active_loan_keys(rows, relevant_events)
+                if enrolled or (comp.id, key) in protected:
                     kept[key] = val
                 else:
                     removed_any = True

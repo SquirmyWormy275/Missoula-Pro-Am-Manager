@@ -342,3 +342,31 @@ def test_correcting_a_partner_name_preserves_using(db_session, auth_client, suff
     assert a.get_gear_sharing() == {key: 'using:' + b.name}
     assert not b.get_gear_sharing()
     assert auto_populate_partners_from_gear(t)['updated'] == 0
+
+
+@pytest.mark.parametrize('division', ['pro', 'college'])
+@pytest.mark.parametrize('source', ['other-event', 'non-racing-lender', 'group'])
+def test_cleaning_unentered_events_cannot_remove_a_shared_saw_in_use(
+        db_session, division, source):
+    from services.gear_sharing import cleanup_non_enrolled_gear_entries
+
+    t, single, (owner, first, second, other) = _saw_users(db_session, division)
+    double = make_event(db_session, t, 'Double Buck', event_type=division,
+                        stand_type='saw_hand', is_partnered=True)
+    if source == 'group':
+        first.set_gear_sharing(double.id, 'group:one saw')
+        second.set_gear_sharing(double.id, 'group:one saw')
+    elif source == 'other-event':
+        first.set_gear_sharing(double.id, second.name)
+    else:
+        owner.events_entered = '[]'
+        owner.set_gear_sharing(single.id, f'partners:{first.name}|{second.name}')
+    other.set_gear_sharing(double.id, 'using:' + first.name)
+    db_session.flush()
+    before = (first.get_gear_sharing(), second.get_gear_sharing(), owner.get_gear_sharing())
+    result = cleanup_non_enrolled_gear_entries(t)
+    assert result['cleaned'] == 1 and other.get_gear_sharing() == {}
+    assert (first.get_gear_sharing(), second.get_gear_sharing(), owner.get_gear_sharing()) == before
+    assert 'gear_non_enrolled_event' not in {i['code'] for i in build_preflight_report(t)['issues']}
+    generate_event_heats(single)
+    assert all(not {first.id, second.id} <= set(heat.get_competitors()) for heat in single.heats)

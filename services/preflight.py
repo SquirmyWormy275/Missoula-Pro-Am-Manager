@@ -16,6 +16,7 @@ from config import DAY_SPLIT_EVENT_NAMES, MAX_CLOSED_EVENTS_PER_ATHLETE
 from models import Event, EventResult, Flight, Heat, Tournament
 from models.competitor import CollegeCompetitor, ProCompetitor
 from services.gear_sharing import (
+    active_loan_keys,
     event_matches_gear_key,
     gear_partner_names,
     is_using_value,
@@ -579,6 +580,7 @@ def build_preflight_report(tournament: Tournament, saturday_college_event_ids: l
 
     def _scan_rows(rows, relevant_events, known_names):
         nonlocal unknown_partner_rows, unresolved_event_key_rows, unresolved_details_rows, self_reference_rows, non_enrolled_gear_rows
+        protected = None
         for competitor in rows:
             gear = competitor.get_gear_sharing() if hasattr(competitor, 'get_gear_sharing') else {}
             if not isinstance(gear, dict):
@@ -608,7 +610,9 @@ def build_preflight_report(tournament: Tournament, saturday_college_event_ids: l
                         str(e.id) in entered_vals or e.name in entered_vals or e.display_name in entered_vals
                         for e in key_events
                     )
-                    if not enrolled_in_key_event:
+                    if not enrolled_in_key_event and protected is None:
+                        protected = active_loan_keys(rows, relevant_events)
+                    if not enrolled_in_key_event and (competitor.id, key) not in protected:
                         non_enrolled_gear_rows += 1
                         if competitor.name not in non_enrolled_gear_names:
                             non_enrolled_gear_names.append(competitor.name)
@@ -735,7 +739,7 @@ def build_preflight_report(tournament: Tournament, saturday_college_event_ids: l
             'title': 'Gear entries for events competitor is not enrolled in',
             'detail': (
                 f'{non_enrolled_gear_rows} gear-sharing key(s) reference events the competitor is not enrolled in'
-                f': {_name_list(non_enrolled_gear_names)}. These entries have no effect on heat placement.'
+                f': {_name_list(non_enrolled_gear_names)}. Check these entries before using Cleanup Non-Enrolled.'
             ),
             'autofix': False,
         })
