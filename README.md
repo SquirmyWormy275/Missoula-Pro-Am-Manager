@@ -24,7 +24,7 @@ and [executable examples](tests/test_owner_scheduling.py) before making changes.
 
 ## Quick Start
 
-The repository pins Python 3.10.13 in `.python-version` and `runtime.txt`.
+Use Python 3.11.18 to match `.python-version`, `runtime.txt` and the application tests.
 Run these commands from the repository directory in an activated virtual
 environment. See [local development](#local-development)
 for developer tooling and [DEVELOPMENT.md](DEVELOPMENT.md) for configuration.

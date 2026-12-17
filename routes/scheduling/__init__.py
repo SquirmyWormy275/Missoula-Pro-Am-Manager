@@ -287,7 +287,7 @@ def _generate_all_heats(tournament: Tournament, generate_event_heats_fn):
         per_event_blurbs = []
         for ev, rows in unpaired_by_event:
             # Build each name blurb without backslashes inside the f-string
-            # expression (Python 3.10 / pre-PEP-701 constraint). Prod runs 3.10.
+            # expression for compatibility with Python versions before 3.12.
             def _blurb(row: dict) -> str:
                 partner = row.get('partner_name') or ''
                 if partner:

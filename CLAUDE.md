@@ -29,7 +29,7 @@ official mark fields. See Section 7.
 
 | Component | Technology |
 |-----------|------------|
-| Backend | Python 3.10+ / Flask 3.1 |
+| Backend | Python 3.11.18 / Flask 3.1 |
 | Database | SQLite via Flask-SQLAlchemy 3.1 / SQLAlchemy 2.0 |
 | Migrations | Flask-Migrate 4.0.7 (Alembic) |
 | Forms / CSRF | Flask-WTF 1.2.2 |
