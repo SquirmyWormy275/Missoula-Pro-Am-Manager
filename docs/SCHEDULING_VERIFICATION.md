@@ -17,18 +17,38 @@ the prior schedule and the signed results.
 - Verify the pro rankings for each discipline. Rank 1 is fastest. Enter
   known slow Springboard cutters and left-handed pro cutters explicitly.
   The scheduler does not infer cut times or handedness.
-- Confirm both members of each pair. For a shared item, identify **all**
-  users. Give different school saws distinct equipment groups. Confirm
-  ambiguous names and free-text loans before relying on the resulting heats.
-- Run **Preflight**. Resolve input blockers. Generate the whole show so
-  flights and stand blocks are calculated from the new heat rosters.
+- Verify both members of each competition pair and the event they entered.
+  Use the better-ranked partner to check the pair's place in a ranked field.
 
-## 2. Spot-check the heats
+## 2. Reconcile equipment
+
+Open **Preflight** and follow **Open Gear Sharing Manager**. Work through
+the declarations before generating the show.
+
+| What you see | What to do |
+|---|---|
+| Two pairs entered Double Buck with one physical saw | Create one gear group and select all four people. Each pair cuts together. The pairs need separate heats. |
+| One school brings two saws | Use **Create College Gear Group** once for each saw. Name the items separately and select their actual users. |
+| Two athletes have similar or identical names | Select the intended people by ID in **Create Gear Group**. Verify their names and event before saving. |
+| A pro checked the sharing box without giving details | Ask the athlete. Record the lender with **Add / Update Gear Entry**, or group everyone using the item. Use **Confirm no additional loan** only after the athlete confirms the correction. |
+| A form says USING | Check the team. **Apply Confirmed Partners** only fills eligible vacancies from matching partner confirmations. **Complete All Pairs** mirrors equipment loans where possible. These actions serve different purposes. |
+| A lender scratches | Confirm that the item is still available. Recheck the remaining borrowers even if the lender is absent. |
+| Two users of one item appear in a saved heat | Check both divisions in the manager and on the printout. **Sync Heat Conflicts** can try to move whole pro entries. Review unresolved conflicts and rebuild affected pending college heats. |
+
+Check all relevant events. A hand saw declared under Double Buck can also
+matter in Single Buck. The chopping events share an equipment family too.
+Correcting one name with **Quick Edit** keeps the other borrowers on the
+record. Check the refreshed conflict list after the edit.
+
+Resolve input blockers and generate the whole show. Rebuilding flights alone
+keeps the existing heat rosters.
+
+## 3. Spot-check the heats
 
 | Field check | Expected result |
 |---|---|
 | Twelve ranked Springboard cutters with four available stands and no conflicts | Heats contain ranks 1–4, 5–8 and 9–12. Four compatible slow cutters can finish in one heat. |
-| Two left-handed pro cutters | Separate heats, each using dummy 4. Check changeover if both heats are in one flight. |
+| Two left-handed pro cutters | Separate heats, each using dummy 4. Check changeover in the same flight or across adjacent slots at a break. |
 | One owner and two borrowers racing with the same item | Three different heats. Two partners cutting together count as one entry. |
 | College and pro Stock Saw | A pair of competitors uses stands **1 and 2**. Solo heats alternate 1, 2, 1 within an event and run. Full heats leave the solo rotation unchanged. |
 | Single Buck, Double Buck and Jack & Jill | Four entries at most. Each pair shares a stand. Alternate 1–4 and 5–8 across events, genders and flight breaks. Start each day on 1–4. |
@@ -36,7 +56,7 @@ the prior schedule and the signed results.
 | College Obstacle Pole, Speed Climb and Chokerman | Each entrant runs twice and switches courses, including a solo entrant. Verify poles 1 and 2 for Obstacle Pole and poles 2 and 4 for Speed Climb. Pro Obstacle Pole runs once. |
 | College Underhand Hard Hit and Standing Block Hard Hit | Nine cuts beat fourteen. Elapsed time breaks a tie for the same number of cuts. |
 
-## 3. Walk the running order
+## 4. Walk the running order
 
 1. Check each event's heat sequence across every flight boundary. Count
    each athlete once per required run. Confirm any Partnered Axe qualifiers
@@ -72,10 +92,40 @@ stands. Rebuild pending, unscored schedules in a rehearsal copy first.
 For old unscored Hard Hit events, verify the scoring order during event setup
 before scoring. Existing recorded results retain their prior scoring convention.
 
+Older imports may have discarded a checked sharing box with no details or
+copied a one-sided USING declaration onto the other athlete's record.
+Compare those entries with the original forms and verify them with the
+athletes before using automatic partner repair. The software cannot recover
+an answer the previous import never saved.
+
 A season still needs its [event and relay decisions](2027_OWNER_DECISION_PACKET.md)
 and [race-day checks](2027_RACE_DAY_CERTIFICATION.md). A rehearsal should
 include actual field capacity, confirmed entry data, a last-minute change,
 two judges and a comparison with the printed cards.
+
+## What the rehearsals checked
+
+The December 17, 2026 comparison used the same 70 synthetic rosters on
+revision `232ba4a` and the revised scheduler. Both placed 31,862 athlete
+appearances. The revised schedule used four additional heats to separate
+equipment users. Each show counts once in the table.
+
+| Incidents in 70 shows | Earlier revision | Revised scheduler |
+|---|---:|---:|
+| Stock Saw heats outside stands 1 and 2 | 1,816 | 0 |
+| Shared items assigned to competing entries in one heat | 4 | 0 |
+| Reversals of run or heat order | 167 | 0 |
+| Saturday field changes below the eight-position target | 3,626 | 0 |
+| Athlete starts below the recovery target | 4,746 | 2,415 |
+| Starts in consecutive heats, included in the row above | 1,302 | 0 |
+
+An expanded rehearsal of **320 shows**, including the original 70, covered
+52,077 heats. Each show was built twice on SQLite and twice on PostgreSQL.
+Saved assignments and running orders matched across builds and engines.
+All 8,768 Stock Saw heats used stands 1 and 2. No consecutive starts or
+short field changes were observed. The audit flagged 10,334 shorter recovery
+gaps. These counts describe simulated fields. An actual roster can have
+fewer ways to separate events, and heat positions do not measure minutes.
 
 ## Reproduce the field checks
 
@@ -83,14 +133,20 @@ From a clean checkout with the [test dependencies](../README.md) and a
 disposable test environment, run the focused examples first.
 
 ~~~bash
-python -m pytest tests/test_owner_scheduling.py -q
+python -m pytest tests/test_owner_scheduling.py tests/test_equipment_workflow.py -q
+python -m pytest tests/test_operator_workflow_rehearsal.py -q
 python scripts/qa_solo_heat_placement.py
 python -m pytest tests -q
 ~~~
 
 The cases in [test_owner_scheduling.py](../tests/test_owner_scheduling.py)
 use synthetic names and exercise judge requests, saved assignments, failed
-updates and rendered cards. For the PostgreSQL test environment see the
+updates and rendered cards. The [gear workflow](../tests/test_equipment_workflow.py)
+checks borrower edits, cleanup and partner confirmations. The
+[operator rehearsal](../tests/test_operator_workflow_rehearsal.py) exercises
+authenticated spreadsheet review and form submissions. These permanent
+cases cover individual rules. The aggregate counts above came from a
+separate multi-roster rehearsal. For the PostgreSQL test environment see the
 [database test helpers](../tests/db_test_utils.py) and
 [continuous integration workflow](../.github/workflows/ci.yml).
 

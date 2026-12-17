@@ -7,6 +7,19 @@ and limits the public handicap feed to completed history. Existing credentials a
 preserved. See [Security controls and rollout](docs/SECURITY_CONTROLS.md) before
 preparing offline devices for this update.
 
+## Rehearse a show
+
+The judge needs to know **who competes together**, **where each person
+stands** and **when they return to the field**. Start with the
+[judge's checklist](docs/SCHEDULING_VERIFICATION.md). It walks through
+ranked heats, shared saws, course changes and a check against the printed cards.
+
+The [heat generator](services/heat_generator.py) keeps compatible ability
+groups and partner pairs together. The [flight builder](services/flight_builder.py)
+compares Saturday running orders for field resets and athlete rest. See the
+[rehearsal results](docs/SCHEDULING_VERIFICATION.md#what-the-rehearsals-checked)
+and [executable examples](tests/test_owner_scheduling.py) before making changes.
+
 ## Quick Start
 
 The repository pins Python 3.10.13 in `.python-version` and `runtime.txt`.
@@ -131,10 +144,9 @@ For each event:
 2. Click on an event name
 3. Click **"Generate Heats"**
 
-The system will automatically create heats based on:
-- Number of competitors
-- Number of stands/stations available
-- Partner assignments (partners go in the same heat)
+Check the entrants, stand capacity, loan records and partner assignments.
+A saw pair shares one stand. Separate pairs borrowing the same saw need
+different heats. Stock Saw uses stands **1 and 2** in both divisions.
 
 ### Step 4: Run the Competition
 
@@ -189,19 +201,20 @@ For each pro event:
 
 ### Step 4: Generate Heats
 
-Same as college - go to each event and click **"Generate Heats"**
+Check the rankings by discipline, slow Springboard flags and left-handed
+cutters. Resolve missing loan details in **Gear Sharing Manager** and check
+**Preflight**. Generate the full schedule to calculate heat rosters, flights
+and saw stands together.
 
 ### Step 5: Build Flights
 
-Flights group heats from different events together for the show format.
+Use **Build Flights** on the Pro Dashboard to reorder existing heats.
+The default target is eight regular pro heats per flight. College heats
+and special events change the final counts.
 
-1. Go to **"Build Flights"** from the Pro Dashboard
-2. Review the settings (default: 8 heats per flight)
-3. Click **"Build Flights"**
-
-**Important:** The system automatically:
-- Mixes different events in each flight (keeps crowd engaged)
-- Ensures each competitor has at least 4-5 heats between their events (gives athletes rest time)
+Inspect the saved Saturday order in **Preflight**. A competitor may need a
+longer break, especially before Springboard or hand sawing. Check the field
+crew's reset time, then compare Heat Sheets and Day Schedule before printing.
 
 ### Step 6: Run the Show
 

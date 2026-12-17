@@ -83,9 +83,19 @@ Heat generation owns event-level placement only. It must:
 - Keep reciprocal partner units together as one stand unit.
 - Reject generation when a partnered entrant is invalid; do not publish a
   partial event or show with that entrant omitted or placed solo.
-- Keep every competitor or partnered unit that shares the same declared gear in
-  a different heat. Expand the heat count when needed rather than forcing a
-  same-heat conflict.
+- Separate every entry using the same declared gear. A pair on one stand is
+  one entry. Expand the heat count when needed. Apply the same checks to
+  late entries, manual moves and gear repairs.
+- Preserve a shared item through linked loans, a lender's scratch and cleanup
+  of unused registrations. Two borrowers still need separate heats when the
+  owner is absent. Use distinct item groups for different school saws.
+- A SHARING answer records a loan. USING records a partner confirmation for
+  that event. Never infer a partner confirmation by mirroring a loan or the
+  other entrant's answer. Apply matching USING declarations only to eligible
+  unclaimed pairs before scoring. Partnered Axe uses its own bracket.
+- Keep a checked gear box with no details visible until the judge records
+  the loan, adds the athlete to a named group or confirms there is no
+  additional loan. A reciprocal record alone does not clear the missing answer.
 - Treat `HeatAssignment` as the authoritative roster and stand-assignment store;
   use the `Heat` roster APIs rather than writing a second representation.
 - For dual-run events, assign every entrant to a different physical stand or
@@ -97,8 +107,10 @@ Generation must prove that every eligible entrant can be placed without a
 same-heat gear conflict before replacing an existing schedule. If event-specific
 constraints make a valid placement impossible, it fails without mutating the
 current heats. Direct event generation validates declarations relevant to the
-event and its gear family; malformed declarations for unrelated events remain a
-Preflight concern and do not block the current event.
+event and its gear family. A blank affirmative answer has no known scope and
+blocks the affected pro athlete's events with personal equipment. It does not
+block an individual Stock Saw build. Preflight still checks all declarations
+for the full show.
 
 ## Flight Generation
 
@@ -146,8 +158,10 @@ Mandatory rules:
 - Speed Climb and Chokerman Run 2 move to Saturday. Chokerman closes the show.
 - Pro-Am Relay is placed before college spillover so mandatory closing events can
   still land after it when configured.
-- Selected non-mandatory spillover events are distributed by the flight builder's
-  spillover integration rules, not by ad hoc route code.
+- The flight builder plans all unplaced heats for each selected event together.
+  It can retry in reverse order when an early choice would leave insufficient
+  recovery or reset time. Keep the final run and heat sequence in order.
+  Preserve pre-existing placements and the Chokerman closing block.
 
 ## Physical Stand Rules
 
@@ -188,7 +202,8 @@ Blocking for generation:
 - Partnered-event blank, unresolved, self-reference, or nonreciprocal pairs.
 - Partnered Axe state that has missing/duplicate entrants, incomplete prelims,
   or no confirmed finals bracket.
-- Invalid, unknown, self-referential, or unmapped gear-sharing declarations.
+- Missing details on an affirmative gear answer, unknown or ambiguous names,
+  self-references, unparsed details, and unmapped gear declarations.
 - Invalid event capacity.
 - Missing required event configuration.
 - Any placement that would put competitors sharing declared gear in the same
@@ -204,7 +219,8 @@ Warning-only:
 
 - Advisory schedule quality warnings when a valid but suboptimal schedule can
   still run.
-- Multiple left-handed heats in one flight. Check dummy changeover time.
+- Multiple left-handed heats in one flight or adjacent left-handed heats
+  across a break. Check dummy changeover time.
   At most one left-handed pro cutter may occupy a heat.
 
 ## Handicap Marks And Scoring

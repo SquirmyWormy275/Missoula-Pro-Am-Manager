@@ -135,7 +135,16 @@ The heat generator separates distinct entries that use the same equipment.
 One entrant and two borrowers of that item need three heats. Two saw partners
 are one entry. If either partner shares a saw with another pair, those pairs
 need separate heats. Use different item groups for two different school saws.
-An explicit partner confirmation (`using:`) does not declare a gear loan.
+SHARING identifies an equipment loan. USING identifies a partner confirmation.
+A reciprocal gear entry never supplies the other person's confirmation.
+Only two matching USING declarations can fill an eligible, unclaimed team
+through **Apply Confirmed Partners**. Check any older imported confirmations
+with both people before using that action.
+
+A checked sharing box without details needs a judge's decision. Use the
+[gear checklist](docs/SCHEDULING_VERIFICATION.md#2-reconcile-equipment)
+to record the item or confirm a correction. Scratching the lender keeps the
+remaining users of that item separate.
 
 Allocate more heats when needed. Invalid declarations block generation.
 Check saved stands after edits. Gear Sync moves a confirmed pro pair together
@@ -178,13 +187,17 @@ The judge can select a placement preference for additional college events.
 - **Cluster** prefers an early flight with fewer than eight heats. Once every
   flight is full it prefers a flight with the smallest workload.
 
-For either mode, the planner simulates inserting each heat into every candidate flight and evaluates
-the resulting global Saturday order. It prioritizes competitor spacing using namespaced
-`HeatAssignment.uid` values, then placements that add no new shared-stand conflict. If every
-spacing-valid option has a physical conflict, it chooses the least severe deterministic fallback
-and reports the conflict for preflight review. If a flight end would create a
-field conflict, it also checks interior positions for a safe alternative that
-preserves the run and heat order without increasing the spacing shortfall.
+The planner tests the end of each eligible flight, including the slot before
+the Chokerman closing block. It checks the full Saturday order using division
+and competitor ID. It favors recovery first, then the fewest and mildest
+new stand conflicts. It also tries interior positions for a clean field
+change when the flight ends create problems.
+
+Before saving any of that event's positions, the planner checks the proposed
+sequence as a whole. When conflicts remain, it can try placing the last
+heat first and working backward. It keeps the second plan only when recovery
+or setup improves and the other measure does not worsen. The final event
+order still runs from first to last. Check any remaining warnings in Preflight.
 
 - Selected IDs are accepted only for college events in the current tournament.
 - Only heats without an existing `flight_id` are assigned (previously integrated heats are not moved).
@@ -253,8 +266,8 @@ Chokerman's Race move only Run 2 to Saturday. Speed Climb course numbers
 At most one left-handed cutter can use a given heat. Reserve dummy 4 for
 that cutter, expand the schedule when necessary, and block generation if
 dummy 4 is unavailable. Spread these heats across flights when possible.
-A flight with several left-handed heats needs a crew check. The wood estimate
-does not confirm that a fresh dummy was actually installed.
+Check any flight with several left-handed heats and two consecutive uses
+across a flight break. The field crew confirms actual dummy replacement.
 
 ### 5.4 Saw Stand Groups
 
@@ -308,18 +321,23 @@ both positions and leaves the next solo assignment unchanged.
 
 ### 7.1 Greedy Heat Ordering
 
-1. Queue each event in heat order. Only its next heat is eligible.
-2. Exclude blocked setups whenever a compatible setup exists. Estimate the
-   intervening heats needed for the remaining changes on each shared field.
-3. Protect setup time and avoid consecutive starts. Score the remaining
-   options for rest, equipment handovers, flight variety and show preferences.
-4. Compare the candidate schedules by field conflicts, back-to-back starts
-   and weighted score. If all five ordinary passes have field conflicts,
-   allow up to sixteen passes in total to try longer changeover windows.
-   Try nearby swaps that preserve event order and avoid new field conflicts,
-   excess left-dummy demand or a worse distribution cap.
-5. Save positions, place special events and spillover, then calculate the
-   final hand-saw block sequence. Check the resulting saved schedule.
+1. Queue heats by event. Work from the start and from the end of the show,
+   taking the next eligible heat in that direction. Reverse a backward plan
+   before evaluating it.
+2. Reserve room for the mandatory climb. When possible, leave seven intervening
+   heats between conflicting setups. Compare plans that favor variety with
+   plans that favor recovery when athletes have several starts.
+3. Try nearby swaps without crossing another heat of the same event. Protect
+   the field resets, left-handed dummy availability and event distribution.
+4. Compare the complete forward orders. Prioritize shared-field conflicts,
+   room for the climb, consecutive starts, spread of left-handed heats and
+   consecutive dummy uses. Use the weighted score to break remaining ties.
+5. Run up to five ordinary passes. Unresolved problems can trigger another
+   round favoring recovery, then longer field buffers up to twice the setup
+   gap minus one. Each pass can test multiple orders. Stop the retries when
+   the priorities in step 4 are met.
+6. Save the regular pro order, integrate finals, relay and college events,
+   then calculate the hand-saw block sequence. Audit the saved order.
 
 ### 7.2 Heat Scoring Formula
 
@@ -338,6 +356,7 @@ this document.
 
 | Constant | Value | Meaning |
 |----------|-------|---------|
+| `N_OPTIMIZATION_PASSES` | 5 | Ordinary passes before targeted retries |
 | `MIN_HEAT_SPACING` | 4 | Default minimum spacing goal |
 | `TARGET_HEAT_SPACING` | 5 | Preferred spacing; bonus applied at this level |
 | `_STAND_CONFLICT_GAP` | 8 | Minimum position difference, leaving seven intervening heats |
