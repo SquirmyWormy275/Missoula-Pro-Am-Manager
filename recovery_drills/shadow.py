@@ -16,6 +16,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 from recovery_drills.ownership import digest, process_identity, publish, stop_process, wait_until
 from recovery_drills.scenarios import check, restore, same_state, stop_app
@@ -25,12 +26,26 @@ def seed_shadow(app, settings):
     from database import db
     from models import ShadowSettlementOutbox, User
     from services.shadow_settlement import capture_shadow_outcome_revisions
-    from tests.test_shadow_settlement_workflow import _seed_issued_shadow_run
+    from tests import test_shadow_settlement_workflow as fixture
     from tests.test_strathmark_shadow_adapter import _numeric_outcome_response
     with app.app_context():
         actor = db.session.get(User, 1)
-        tournament, event, rows, run, actor = _seed_issued_shadow_run(db.session, actor)
-        tournament.name = '[SYNTHETIC RECOVERY] Shadow'
+        if (actor is None or actor.username != 'judge' or actor.role != User.ROLE_JUDGE
+                or not actor.is_active or actor.tournament_id is None):
+            raise ValueError('Shadow recovery requires the assigned synthetic lab judge.')
+        make_tournament = fixture.make_tournament
+
+        def scoped_tournament(session, **kwargs):
+            tournament = make_tournament(session, **kwargs)
+            tournament.name = '[SYNTHETIC RECOVERY] Shadow'
+            # This fixture creates a third tournament. Assign only its judge;
+            # never grant global access or bypass prepare_shadow_run's checks.
+            actor.tournament_id = tournament.id
+            session.flush()
+            return tournament
+
+        with patch.object(fixture, 'make_tournament', side_effect=scoped_tournament):
+            tournament, event, rows, run, actor = fixture._seed_issued_shadow_run(db.session, actor)
         for row, value in zip(rows, (25., 35.)):
             row.result_value = value
             row.status = 'completed'
