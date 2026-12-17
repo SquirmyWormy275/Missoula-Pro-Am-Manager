@@ -128,6 +128,7 @@ class InProcessTransport:
     def __init__(self, client):
         self.client = client
         self.calls: list[dict[str, Any]] = []
+        self.outcomes: list[str] = []
 
     def post(
         self,
@@ -166,6 +167,8 @@ class InProcessTransport:
         value = response.json()
         if not isinstance(value, dict):
             raise AssertionError("STRATHMARK response was not an object")
+        if path == "/v1/shadow/outcomes/apply":
+            self.outcomes.append(value["outcome"]["status"])
         return value
 
 
@@ -235,6 +238,128 @@ def verify() -> dict[str, Any]:
             return _verify_isolated(root=root, empty_cwd=empty_cwd)
 
 
+def _official_marks(result):
+    return result.handicap_factor, result.predicted_time, result.mark_assigned_at
+
+
+def _verify_settlements(*, event, result, run, actor, client, transport, ledger, marks):
+    """Exercise the actual outbox and inspect both stores after each correction."""
+    from database import db
+    from services.shadow_settlement import (
+        capture_shadow_outcome_revisions,
+        deliver_shadow_settlement_outbox,
+        outcome_state_token,
+        reconcile_shadow_outcomes,
+    )
+
+    stages = (
+        ("completed", 42.5, "settle", None),
+        ("completed", 41.75, "settle", "corrected_time"),
+        ("dq", None, "void", "retract_invalid_numeric_evidence"),
+        ("completed", 41.5, "settle", "valid_replacement"),
+    )
+    previous_local = previous_remote = None
+    sent, history, monitoring, local_history = [], [], [], []
+
+    def snapshot(row):
+        return tuple(getattr(row, column.name) for column in row.__table__.columns)
+
+    for number, (status, seconds, action, reason) in enumerate(stages, start=1):
+        token = outcome_state_token(run)
+        result.status, result.result_value = status, seconds
+        if number == 1:
+            captured = capture_shadow_outcome_revisions(event, actor_id=actor.id)
+        else:
+            captured = reconcile_shadow_outcomes(
+                run,
+                event=event,
+                actor=actor,
+                expected_outcome_token=token,
+                reason_code=(
+                    "official_time_corrected" if number == 2 else "official_classification_corrected"
+                ),
+            )
+        if (captured.outcome_count, captured.numeric_action_count) != (1, 1):
+            raise AssertionError("Expected exactly one local revision and one numeric intent")
+        db.session.commit()
+        local = run.outcome_revisions[-1]
+        intent = run.settlement_outbox[-1]
+        payload = json.loads(intent.payload_json)
+        if (
+            local.revision != number
+            or local.supersedes_outcome_revision_id != previous_local
+            or local.raw_elapsed_seconds != seconds
+            or local.classification != ("dq" if status == "dq" else "valid_finish")
+            or local.outcome_revision_id != payload["outcome_revision_id"]
+            or intent.id != captured.outbox_id
+            or intent.delivery_actor_id != actor.id
+            or payload["reason_code"] != reason
+        ):
+            raise AssertionError("Local history or frozen settlement intent changed")
+        previous_local = local.id
+        local_history.append(snapshot(local))
+        if number == 1:
+            # Commit remotely but deliberately leave the local intent pending,
+            # as if acknowledgement was lost. The real worker must replay it.
+            client.apply_outcome(run, actor, payload)
+            sent.append(payload)
+        delivered = deliver_shadow_settlement_outbox(client=client, limit=1)
+        sent.append(payload)
+        if (delivered.attempted, delivered.recorded, delivered.remaining_eligible) != (1, 1, 0):
+            raise AssertionError("The bounded worker failed to drain the exact pending intent")
+        remote = ledger.get_numeric_outcome_revision(local.outcome_revision_id)
+        if remote is None or len(remote.revisions) != 1:
+            raise AssertionError("Missing or duplicated ledger settlement")
+        revision = remote.revisions[0]
+        if (
+            revision.revision != number
+            or revision.action != action
+            or revision.actual_time != seconds
+            or revision.supersedes_revision_id != previous_remote
+            or remote.reason_code != reason
+        ):
+            raise AssertionError("STRATHMARK did not preserve the numeric correction chain")
+        previous_remote = revision.revision_id
+        history.append((local.outcome_revision_id, remote))
+        current = client.status(run, actor)
+        counts = (
+            current["numeric_revision_count"],
+            current["active_numeric_settlement_count"],
+            current["voided_prediction_count"],
+        )
+        if counts != (number, int(action == "settle"), int(action == "void")):
+            raise AssertionError("Monitoring disagrees with the current settlement")
+        monitoring.append(dict(revisions=counts[0], active=counts[1], voided=counts[2]))
+        db.session.refresh(result)
+        if _official_marks(result) != marks or (result.status, result.result_value) != (status, seconds):
+            raise AssertionError("Shadow delivery changed official scoring fields")
+        unchanged = capture_shadow_outcome_revisions(event, actor_id=actor.id)
+        if unchanged.outcome_count or unchanged.numeric_action_count or unchanged.outbox_id:
+            raise AssertionError("Unchanged result created another outcome or settlement")
+
+    db.session.expire_all()
+    if (
+        [snapshot(row) for row in run.outcome_revisions] != local_history
+        or len(run.settlement_outbox) != len(stages)
+        or any(row.delivery_status != "recorded" for row in run.settlement_outbox)
+        or any(ledger.get_numeric_outcome_revision(key) != item for key, item in history)
+    ):
+        raise AssertionError("Settled history was overwritten or delivery is incomplete")
+    calls = [call["payload"] for call in transport.calls if call["path"] == "/v1/shadow/outcomes/apply"]
+    expected = ["recorded", "duplicate", "recorded", "recorded", "recorded"]
+    if calls != sent or transport.outcomes != expected:
+        raise AssertionError("Worker payload, correction or idempotent retry did not match the outbox")
+    return {
+        "numeric_outcome": transport.outcomes[0],
+        "numeric_outcome_retry": transport.outcomes[1],
+        "matched_outcome_requests": len(calls),
+        "monitoring": monitoring,
+        "official_marks_unchanged": True,
+        "outbox_recorded": len(run.settlement_outbox),
+        "local_revisions": len(run.outcome_revisions),
+    }
+
+
 def _verify_isolated(*, root: Path, empty_cwd: Path) -> dict[str, Any]:
     from alembic.script import ScriptDirectory
     from fastapi.testclient import TestClient
@@ -261,7 +386,6 @@ def _verify_isolated(*, root: Path, empty_cwd: Path) -> dict[str, Any]:
     )
     from services.shadow_handicap_state import transition_shadow_run
     from services.shadow_operator import build_shadow_schedule_fingerprint
-    from services.shadow_settlement import capture_shadow_outcome_revisions
     from services.strathmark_shadow import (
         ShadowClientConfig,
         StrathmarkShadowClient,
@@ -309,11 +433,10 @@ def _verify_isolated(*, root: Path, empty_cwd: Path) -> dict[str, Any]:
         WTF_CSRF_CHECK_DEFAULT=False,
     )
     calculate_payload: dict[str, Any] | None = None
-    outcome_payload: dict[str, Any] | None = None
+    settlement_evidence = None
     first_core_json = ""
     status: Mapping[str, Any] = {}
-    outcome_status = duplicate_status = ""
-    calculate_payload_exact = numeric_payload_exact = False
+    calculate_payload_exact = False
     migration_at_head = False
     try:
         with missoula_app.app_context():
@@ -367,7 +490,9 @@ def _verify_isolated(*, root: Path, empty_cwd: Path) -> dict[str, Any]:
                 competitor_id=competitor.id,
                 competitor_type="pro",
                 competitor_name=competitor.name,
-                handicap_factor=0.0,
+                handicap_factor=7.0,
+                predicted_time=37.25,
+                mark_assigned_at=datetime(2027, 5, 7, 12, 0),
                 points_awarded=0,
                 payout_amount=0.0,
                 status="pending",
@@ -392,6 +517,7 @@ def _verify_isolated(*, root: Path, empty_cwd: Path) -> dict[str, Any]:
                 ]
             )
             db.session.flush()
+            marks = _official_marks(result)
             run = prepare_shadow_run(
                 event,
                 actor=actor,
@@ -454,30 +580,13 @@ def _verify_isolated(*, root: Path, empty_cwd: Path) -> dict[str, Any]:
                 reason_code="release_rehearsal_issued",
             )
             run.issued_by_id = actor.id
-            result.status = "completed"
-            result.result_value = 42.5
-            captured = capture_shadow_outcome_revisions(event, actor_id=actor.id)
-            if captured.numeric_action_count != 1 or not run.settlement_outbox:
-                raise AssertionError("Missoula did not build one numeric settlement intent")
-            outcome_payload = json.loads(run.settlement_outbox[-1].payload_json)
-
-            outcome = restarted_client.apply_outcome(run, actor, outcome_payload)
-            outcome_status = outcome.get("outcome", {}).get("status")
-            if outcome_status != "recorded":
-                raise AssertionError("installed STRATHMARK did not record the numeric outcome")
-            numeric_calls = [
-                call
-                for call in restarted_transport.calls
-                if call["path"] == "/v1/shadow/outcomes/apply"
-            ]
-            numeric_payload_exact = (
-                len(numeric_calls) == 1 and numeric_calls[0]["payload"] == outcome_payload
+            settlement_evidence = _verify_settlements(
+                event=event, result=result, run=run, actor=actor,
+                client=restarted_client, transport=restarted_transport,
+                ledger=restarted_ledger, marks=marks,
             )
-            duplicate = restarted_client.apply_outcome(run, actor, outcome_payload)
-            duplicate_status = duplicate.get("outcome", {}).get("status")
-            if duplicate_status != "duplicate":
-                raise AssertionError("numeric outcome retry was not idempotent")
-            db.session.commit()
+            if restarted_client.calculate(run, actor, calculate_payload)["receipt"]["core_json"] != first_core_json:
+                raise AssertionError("Corrections changed the issued receipt core")
     finally:
         strathmark_app.dependency_overrides.clear()
         with missoula_app.app_context():
@@ -490,7 +599,7 @@ def _verify_isolated(*, root: Path, empty_cwd: Path) -> dict[str, Any]:
             fence_finalizer()
         missoula_app.extensions.pop("sqlite_process_fence", None)
 
-    if calculate_payload is None or outcome_payload is None:
+    if calculate_payload is None or settlement_evidence is None:
         raise AssertionError("Missoula release rehearsal did not build its request payloads")
 
     data_evidence = {
@@ -500,7 +609,7 @@ def _verify_isolated(*, root: Path, empty_cwd: Path) -> dict[str, Any]:
         "temporary_missoula_database": _is_within(missoula_db_path, root),
         "missoula_database_migrated": migration_at_head,
         "calculate_payload_from_missoula_builder": calculate_payload_exact,
-        "numeric_payload_from_missoula_builder": numeric_payload_exact,
+        "numeric_payload_from_missoula_builder": settlement_evidence["matched_outcome_requests"] == 5,
         "empty_working_directory": Path.cwd().resolve() == empty_cwd.resolve(),
         "artifact_environment_scrubbed": all(
             name not in os.environ for name in _ARTIFACT_ENVIRONMENT
@@ -517,8 +626,7 @@ def _verify_isolated(*, root: Path, empty_cwd: Path) -> dict[str, Any]:
         "route_count": len(paths),
         "receipt_replay": "exact",
         "status_readiness": status["receipt_readiness"],
-        "numeric_outcome": outcome_status,
-        "numeric_outcome_retry": duplicate_status,
+        **settlement_evidence,
         "network_used": False,
         "production_data_used": production_data_used,
         "data_isolation": data_evidence,

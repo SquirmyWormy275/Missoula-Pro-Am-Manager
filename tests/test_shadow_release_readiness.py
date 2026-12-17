@@ -360,6 +360,15 @@ def test_installed_contract_rehearsal_executes_status_and_idempotent_numeric_out
     assert result["status_readiness"] == "ready"
     assert result["numeric_outcome"] == "recorded"
     assert result["numeric_outcome_retry"] == "duplicate"
+    assert result["official_marks_unchanged"] is True
+    assert result["local_revisions"] == result["outbox_recorded"] == 4
+    assert result["matched_outcome_requests"] == 5
+    assert result["monitoring"] == [
+        {"revisions": 1, "active": 1, "voided": 0},
+        {"revisions": 2, "active": 1, "voided": 0},
+        {"revisions": 3, "active": 0, "voided": 1},
+        {"revisions": 4, "active": 1, "voided": 0},
+    ]
     assert result["network_used"] is False
     assert result["production_data_used"] is False
     assert all(result["data_isolation"].values())
