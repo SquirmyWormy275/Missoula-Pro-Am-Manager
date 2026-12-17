@@ -22,7 +22,11 @@ cold-offline rehearsal on that actual device and browser profile.
 3. Use **Sync All** and **Drain legacy queue** while connected. Check the saved
    official results. A timeout, sign-in redirect, HTML page, or authorization
    error is not proof of acceptance. The client removes an entry only after a
-   matching accepted receipt.
+   matching accepted receipt. On a local network the **Offline** badge can
+   persist even when a fresh authenticated Offline Ops page loads from the
+   server. If **Sync All** says the queue remains on the device, keep the
+   export and use the individual heat's enabled **Sync** button. Verify the
+   receipt and official result for each heat. Leave blocked entries intact.
 4. If entries remain, preserve the browser profile and export. Resolve the
    reason in the table before retiring the device. Do not clear site data,
    uninstall the browser, remove the profile, or use **Clear Tournament Queue**
@@ -82,7 +86,8 @@ for the event. A local JavaScript harness does not replace this exercise.
 4. While still disconnected, close all Pro-Am tabs; the queue stays in browser
    storage. Reconnect, authenticate again as the original account if necessary,
    and freshly open **Offline Ops**. Export the queue before clicking **Sync
-   All**, and keep the heat-entry tabs closed until the export is saved. Existing
+   All**, and keep the heat-entry tabs closed until the export is saved. If
+   the browser still reports **Offline**, follow step 3 in section 1. Existing
    heat-entry and Offline Ops tabs automatically try to sync on reconnection;
    leaving them open can consume an accepted queue before this rehearsal export.
    Verify the expected official result and that the accepted entry leaves the

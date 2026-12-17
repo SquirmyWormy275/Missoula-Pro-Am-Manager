@@ -18,6 +18,7 @@ this template is not a completed acceptance report. Follow the
 | Rehearsal tournament / isolated database evidence reference | |
 | Cold-offline heat pages opened / expected | |
 | Pending queue count / legacy count before and after reconciliation | |
+| Reconciliation control used (Sync All or per-heat Sync) and accepted receipt verified | |
 | Restricted export / receipt / audit evidence references | |
 | Exceptions and resolution evidence | |
 

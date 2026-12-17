@@ -18,6 +18,46 @@ changes the application, recovery and CI build targets to address dependency
 and verifier failures on 3.10. Before deployment, check the actual image
 and repeat the per-device rehearsal against its final package.
 
+## Cold browser rehearsal
+
+Two runs from clean commit `29ec8ef6a12317516b4904aed57f43db45bcdbe5`
+each passed **39 checks** and cleanup. The [sanitized R06 report](offline-chromium-20261217.json)
+records Chromium 159.0.8154.58, Python 3.11.18 and disposable PostgreSQL 18.7.
+Gunicorn served synthetic data with CSRF enabled and `TESTING=False`.
+The network namespace had only loopback.
+
+| Check | Observed result |
+| --- | --- |
+| Prepare, stop the origin and close Chromium | 15 package items verified. The same profile reopened 2 of 2 scheduled heats without the server. An uncached heat showed the fallback with no score button. |
+| Queue, restart and sign back in | The original request survived the browser restart. It had no server receipt before synchronization. |
+| Lose the response after commit | Reconciliation recovered the original receipt. The entry stayed queued until the client verified acceptance. |
+| Export, import the unchanged file and retry | Chromium reported offline even after authenticated local HTTP resumed. Sync All retained the entry. Per-heat Sync received an accepted duplicate, leaving one receipt and one saved-heat audit. |
+| Change account and restore the original judge | The other judge saw zero entries and could not replay the first judge's binding. The original judge recovered the same request and recomputed payload digest. |
+| A newer score exists | Stale data stayed queued without overwriting the newer result. |
+
+The original drill incorrectly expected another judge to see the first
+judge's queue. The corrected drill checks account isolation and then proves
+retention after the original judge signs back in. No scoring or authorization
+code changed. The queue download and temporary browser profile are removed
+during cleanup.
+
+Follow the [Linux lab setup](../RECOVERY_DRILLS.md#setup-and-one-reproduction-route).
+Install the optional test dependencies before entering the offline lab.
+Use a matching PostgreSQL server and client and a new directory for each run.
+
+```bash
+python -m pip install -r requirements-recovery-drills.txt
+R06_ROOT="$(mktemp -d /tmp/proam-r06.XXXXXX)"
+python scripts/recovery_drills.py run --scenario browser-offline-replay \
+  --pg-bin /path/to/postgresql/bin --output "$R06_ROOT/browser"
+python scripts/recovery_drills.py report --run "$R06_ROOT/browser"
+```
+
+The published report has SHA-256
+`b3a2ba9bc2eba06a05b4d63dcd6ad32cd82115b02a1052695a96df58ee496f59`.
+Fresh runs generate new identifiers and timings. Compare the checked outcomes
+and cleanup status. An online browser may use Sync All for the accepted retry.
+
 ## Original baseline
 
 At application source `232ba4a979401d76c291585ace4d5548f5a0c7b1`, the focused
@@ -57,8 +97,8 @@ was Python 3.10.13. This baseline used a newer 3.10 patch release.
 
 ## Gates deliberately still open
 
-This is **software preparation evidence**, not a completed physical-device
-record. No real phone/tablet/browser was cold-restarted, no production tournament
+This is **software preparation evidence**. The browser was a local Linux
+test instance. No event phone or tablet was tested, no production tournament
 scores were entered, and no actual device was declared ready. The
 [device record](../templates/OFFLINE_DEVICE_RECORD.md) must be completed on the
 intended hardware and final package before operational handoff. PostgreSQL,

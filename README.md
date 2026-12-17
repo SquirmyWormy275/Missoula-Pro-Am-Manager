@@ -10,6 +10,8 @@ preparing offline devices for this update.
 For race-day devices, follow the [offline-device preparation and rollout
 checklist](docs/OFFLINE_DEVICE_ROLLOUT.md). It covers account-bound preparation,
 cold-offline rehearsal, queue reconciliation, and a record for each device.
+[See the Chromium rehearsal](docs/evidence/offline-preparation-20261217.md#cold-browser-rehearsal)
+for the result of stopping the server and reopening both prepared heats.
 
 ## Quick Start
 

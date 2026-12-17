@@ -63,7 +63,7 @@ separate from the Linux process lane.
 | R03 `score-postcommit-response-loss` | Another connection sees the real commit before SIGKILL and response loss. Exact retry reads the receipt; changed payload/user/heat are rejected. An old receipt cannot overwrite a later correction. |
 | R04 `database-outage` | Owned database shutdown breaks an established score connection and a new request without acceptance. Restart recovers reads/writes. A real parent-row lock is observed, then deliberately released. |
 | R05 `bad-backup` | Truncation, modification, incomplete output and wrong identity/digest/schema are refused. An incompatible restored candidate never becomes active. A new synthetic age identity encrypts/decrypts the retained ciphertext; the decrypted bytes are restored. Wrong key and altered ciphertext fail. |
-| R06 `browser-offline-replay` | Chromium's real service worker supplies a cold offline scoring page. The actual persistent queue survives reload, lost acknowledgment and origin restart. Verified retries, expired CSRF/token renewal, session/user refusal, stale package and newer-score conflict are checked against saved state. |
+| R06 `browser-offline-replay` | [Restart Chromium with the origin stopped](evidence/offline-preparation-20261217.md#cold-browser-rehearsal), open all prepared heats and check an uncached fallback. Reconcile an exported queue through lost acknowledgment, verified duplicate import, CSRF renewal, judge changes, stale package and newer-score conflict. |
 | R07 `background-worker-crash` | Real async export dies while running with a partial file. The default 30-second lease marks it interrupted. Old boot completion is rejected, including against a replacement's running job. Operator retry yields a verified workbook. |
 | R08 `shadow-delivery` | Missoula's real outbox talks to a clearly simulated authenticated receiver. Pending intent survives outages, sender crashes, lost acknowledgment and older client restoration. A competing worker skips the locked delivery; exact replay produces one receiver effect. Official marks/results/payouts stay unchanged. |
 | R09 `code-schema-rollback` | Archived baseline `3902481` serves its compatible current schema, retains accepted receipts, commits a new scratch score and returns to candidate code without undoing data. No downgrade is manufactured. |
@@ -167,8 +167,8 @@ Second-operator checklist (independent human reproduction: **NOT_PERFORMED**):
 Core-release readiness requires R01–R03 plus relevant regressions and cleanup.
 Extended-suite completion additionally requires applicable R04–R10 results.
 Local PostgreSQL 18 evidence does not establish the live server major; hosted
-PostgreSQL 15/16 lanes are separately identified. Chromium emulation does not
-qualify phones, radios, browser-process/device reboot or iOS background behavior.
+PostgreSQL 15/16 lanes are separately identified. Restarting Chromium in
+this lab does not qualify phones, radios, device reboot or iOS background behavior.
 The synthetic age exercise does not establish operational key availability.
 Provider recovery and independent human reproduction remain separate gates.
 
