@@ -1,0 +1,114 @@
+{
+  "schema_version": 1,
+  "date": "2026-12-17",
+  "scope": "Synthetic in-process STRATHMARK V2 contract and settlement monitoring",
+  "production_authorization": false,
+  "operator_authorization_exercised_by_installed_verifier": false,
+  "source_revision": "bf4b462dc471f9c23d14963c5899ee6f16103873",
+  "source_sha256": {
+    "scripts/verify_strathmark_shadow_contract.py": "f70882b3cb0abac468627c90873de8ca34c20b4d1fce721b4de15fa64567a28d",
+    "tests/test_shadow_release_readiness.py": "c07c619509fa6dc2e1db235a1bee237717c535204bec14d5ee55a4ec51e87273",
+    "services/shadow_settlement.py": "5f7f81936654033c43428aedd962a5200d641aa49e74e5d1c4c2b12c5581f175",
+    "tests/test_shadow_settlement_workflow.py": "a7e87a3ad73dff7945637e892090be730cce8b0fbd62669f73371540cfa3ee0f",
+    "requirements.txt": "5b0c4208b639d5571a38b38582dd54cab6cc5906ad7c7f56a3f5359ee876d904",
+    "requirements-shadow-verifier.txt": "5db0f5339583e4411e9207b39983187aa31312768e271ba76eb0e45af8b7f600"
+  },
+  "environment": {
+    "os": "Linux",
+    "python": "3.11.18",
+    "postgresql": "18.7 (disposable local cluster)"
+  },
+  "reproduction": "docs/STRATHMARK_SHADOW_OPERATIONS.md#verify-the-installed-settlement-path",
+  "command": "python scripts/verify_strathmark_shadow_contract.py",
+  "equal_rehearsals_excluding_install_path": 2,
+  "installed_verifier": {
+    "contract_digest": "8b0a11a6613c74ad7a5e01f3fe99d6bbede8b94dc7cdffe27930b5d0193d90db",
+    "data_isolation": {
+      "artifact_environment_scrubbed": true,
+      "calculate_payload_from_missoula_builder": true,
+      "contract_example_not_used_as_input": true,
+      "empty_working_directory": true,
+      "missoula_database_migrated": true,
+      "numeric_payload_from_missoula_builder": true,
+      "temporary_evidence_store": true,
+      "temporary_ledger": true,
+      "temporary_missoula_database": true
+    },
+    "distribution_commit": "c382b3f4e719a8621a373e3fa2ec2400bdb9ecd4",
+    "distribution_direct_url": "https://github.com/SquirmyWormy275/STRATHMARK",
+    "local_revisions": 4,
+    "matched_outcome_requests": 5,
+    "monitoring": [
+      {
+        "active": 1,
+        "revisions": 1,
+        "voided": 0
+      },
+      {
+        "active": 1,
+        "revisions": 2,
+        "voided": 0
+      },
+      {
+        "active": 0,
+        "revisions": 3,
+        "voided": 1
+      },
+      {
+        "active": 1,
+        "revisions": 4,
+        "voided": 0
+      }
+    ],
+    "network_used": false,
+    "numeric_outcome": "recorded",
+    "numeric_outcome_retry": "duplicate",
+    "official_marks_unchanged": true,
+    "outbox_recorded": 4,
+    "production_data_used": false,
+    "receipt_replay": "exact",
+    "route_count": 7,
+    "status_readiness": "ready"
+  },
+  "local_checks": {
+    "missoula-sqlite-311": {
+      "tests": 4601,
+      "skipped": 43,
+      "failures": 0,
+      "errors": 0,
+      "passed": 4558,
+      "junit_sha256": "914f63597a39a4b248fbd69fe43ce2fefd64a53fa2906fd09f259b82e38f930d"
+    },
+    "missoula-migration-311": {
+      "tests": 10,
+      "skipped": 0,
+      "failures": 0,
+      "errors": 0,
+      "passed": 10,
+      "junit_sha256": "20e87fd7108d6a90f5a0736e844fa039d06907c7d478b57ba89bc84349b3bebb"
+    },
+    "missoula-pg-smoke": {
+      "tests": 4,
+      "skipped": 0,
+      "failures": 0,
+      "errors": 0,
+      "passed": 4,
+      "junit_sha256": "772def6e5c26c53327e55c5b927dfae2162ea5b01afd206911900dfa26a27d76"
+    },
+    "missoula-pg-shadow": {
+      "tests": 29,
+      "skipped": 0,
+      "failures": 0,
+      "errors": 0,
+      "passed": 29,
+      "junit_sha256": "ce957540f8a956c07f70bc89d44f477022956d399b761da6dc8eeb02b69749e1"
+    }
+  },
+  "dependency_audit": {
+    "scope": "Installed application dependencies and audit tooling. The STRATHMARK Git pin is checked separately.",
+    "strict": true,
+    "frozen_packages": 111,
+    "freeze_sha256": "eda563043ba10b62054b1322c4f55f544e353daadd178ba0e25a664fd149c97b",
+    "output": "No known vulnerabilities found"
+  }
+}

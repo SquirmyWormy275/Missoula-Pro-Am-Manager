@@ -61,15 +61,42 @@ Perform this sequence against isolated SQLite state:
 10. export every factor with provenance;
 11. prove official mark fields are byte-for-byte unchanged.
 
-The executable regression is `tests/test_shadow_release_readiness.py`.
-The installed-artifact gate is
-`python scripts/verify_strathmark_shadow_contract.py`. It migrates a disposable
-Missoula SQLite database to the current Alembic head, creates a synthetic
-event through real Missoula models, and sends the exact calculate and numeric
-outcome payloads produced by Missoula's request builders to the pinned
-in-process STRATHMARK service. It also proves PEP 610 commit provenance,
-restart replay, environment restoration, an empty working directory, no
-network transport, and no production data use.
+## Verify the installed settlement path
+
+Run this from a fresh Python 3.11.18 environment in the repository root.
+Use a disposable checkout without production credentials.
+
+```bash
+python -m pip install -r requirements.txt -r requirements-shadow-verifier.txt pytest
+python -m pip check
+python -m pytest -q -p no:randomly tests/test_shadow_release_readiness.py tests/test_shadow_settlement_workflow.py
+python scripts/verify_strathmark_shadow_contract.py
+```
+
+The first suite exercises the operator functions. The installed verifier
+creates a synthetic event in a migrated temporary SQLite database and sets
+up a reviewed, issued sheet directly. It checks the installed STRATHMARK
+commit against the pin, replays a receipt after restart and sends Missoula's
+own requests through an in-process client. It deliberately leaves the first
+local intent pending after a remote commit. The bounded worker must receive
+`duplicate` when it sends that exact intent again.
+
+| Official result supplied to the rehearsal | Revision | Active | Voided |
+| --- | ---: | ---: | ---: |
+| Finish in 42.50 seconds, including retry | 1 | 1 | 0 |
+| Corrected to 41.75 seconds | 2 | 1 | 0 |
+| Disqualified, no elapsed time | 3 | 0 | 1 |
+| Reclassified with a valid 41.50 seconds | 4 | 1 | 0 |
+
+Compare the last JSON line with the [recorded rehearsal](evidence/shadow-settlement-20261217.json).
+Five sends must yield four recorded intents. The verifier rereads the entire
+local and producer history, checks the links between revisions and rejects
+changed receipt bytes, overwritten official marks or an extra revision for an
+unchanged result. A void removes the active settlement while preserving history.
+
+This verifies consumer and producer behavior with synthetic data. Live
+transport, operator sign-off, production topology and model qualification
+remain separate gates. Never use this command to change a tournament.
 
 ## Monitoring
 

@@ -36,6 +36,9 @@ These are GitHub settings, not repo code:
   - run `python scripts/verify_strathmark_shadow_contract.py`
   - confirm it reports a migrated disposable Missoula database and exact
     Missoula-built calculate/numeric payloads, not contract-example traffic
+  - check the [settlement sequence](STRATHMARK_SHADOW_OPERATIONS.md#verify-the-installed-settlement-path)
+    for four linked revisions, five matching sends, a duplicate retry and
+    an inactive settlement after disqualification followed by a valid replacement
   - confirm shadow authority remains recommendation-only
   - confirm official mark fields are unchanged by the rehearsal
 

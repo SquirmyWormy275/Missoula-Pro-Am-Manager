@@ -268,7 +268,9 @@ and eligible numeric settlement/void revisions for model monitoring.
 
 See [Handicap Marks and STRATHMARK Shadow Recommendations](docs/MARK_ASSIGNMENT_WORKFLOW.md)
 for the operator procedure and [STRATHMARK Shadow Operations](docs/STRATHMARK_SHADOW_OPERATIONS.md)
-for release and recovery gates.
+for release and recovery gates. [Reproduce the settlement rehearsal](docs/STRATHMARK_SHADOW_OPERATIONS.md#verify-the-installed-settlement-path)
+to trace a retry, correction, disqualification and replacement through both
+ledgers while preserving the original receipt and official marks.
 
 ---
 
