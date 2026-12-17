@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "kind": "offline_preparation_runtime_recheck",
+  "physical_device_acceptance": false,
+  "application_source": "d1077f885872143a34d1cc25899a7c8386ebd5cf",
+  "runtime": {
+    "platform": "Linux",
+    "python": "3.11.18",
+    "pytest": "9.2.0",
+    "node": "26.13.0"
+  },
+  "pytest": {
+    "name": "pytest",
+    "errors": "0",
+    "failures": "0",
+    "skipped": "0",
+    "tests": "50",
+    "time": "29.817",
+    "timestamp": "2026-12-17T09:06:56.579509-08:00"
+  },
+  "junit_sha256": "117df05a2e516e82253140e857cdc191738fa9fee6957b1fbdc23555dbf93a68",
+  "same_passed_cases_as": "offline-preparation-20261217.json",
+  "prior_evidence_sha256": "1beb269f9d096f55ea8c84373a82644227df5fd3e27913a11501b35ebd673190",
+  "source_sha256": {
+    "tests/test_offline_scoring_u2.py": "8a48fd9d7a8183fe26ab4514336e9bad6ec4bc657776f5b9d26bb0ed5918425f",
+    "tests/test_offline_replay_csrf.py": "c4ec62923a2fb0539f348f067bac73e834ce89c4fe3de3fdb48bf1d466ccadf8",
+    "tests/test_offline_package_identity.py": "9cbff152e331153944a15eb2331a71eeb3ba474d7bb14ac9c8e7f39d30ae8fed",
+    "tests/test_offline_race_day_assets.py": "ea295a5e37a1e5762e5dabbca0e37e5934ad0fe7aa8b07922b0781077533f73e",
+    "tests/test_service_worker_offline_contract.py": "bf006e0a699efd5497838ea131b5019e9a12186cc3db058a0cb798dd85d3f2bd",
+    "tests/test_security_final_validation.py": "0d228649a2fe0f25721ddb5f4b6612cdeb46cdc696a505e022984617960ece0e",
+    "tests/js/offline_queue_shared.test.js": "4f4980cf4ce828c736bfc21575a6137fbf7b4bb845d50214e367c9b9f5f2ef5d",
+    "tests/js/service_worker_offline.test.js": "b6081d92b543ba2bedfb97c9d819cfd42264747e4e283e6fa5aa0c95ce85690d",
+    "requirements.txt": "5b0c4208b639d5571a38b38582dd54cab6cc5906ad7c7f56a3f5359ee876d904",
+    "requirements-shadow-verifier.txt": "5db0f5339583e4411e9207b39983187aa31312768e271ba76eb0e45af8b7f600",
+    "routes/scoring.py": "a85cb67fb27bf6906a7acf92bb5267a391f8cf96e477ec0044b2767832426e69",
+    "static/sw.js": "96a38db9272e7ff97ca7b6facd690e07e1896e47e899d5decaf0d7c3e4d49505",
+    "static/js/offline_queue_shared.js": "98c754558efe86e390701f813259778624ec71fee1c92bf0779634dbdd494536",
+    ".python-version": "16f4b5e5b09ad10e8f98f226ad0efd9160fc487c51c53a630de4d4af6f68d3c8",
+    "runtime.txt": "e057333f1933d721eb0540eb524d7ee6a5c675666b8c45028a90be93f3669871",
+    ".github/workflows/ci.yml": "4d41ed7da0233a16f5c731061f6e370329c8585c7fe8213990d4ce04372e3978"
+  },
+  "node_checks": [
+    {
+      "command": "node tests/js/offline_queue_shared.test.js",
+      "exit_code": 0
+    },
+    {
+      "command": "node tests/js/service_worker_offline.test.js",
+      "exit_code": 0
+    }
+  ]
+}

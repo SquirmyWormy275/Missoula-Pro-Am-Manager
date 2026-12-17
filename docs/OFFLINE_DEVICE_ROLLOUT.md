@@ -125,7 +125,9 @@ the separate [shadow operations workflow](STRATHMARK_SHADOW_OPERATIONS.md).
 
 ## Reproduce the software evidence
 
-From an isolated checkout with Python 3.10 and Node.js installed:
+Use an isolated checkout with Python 3.11.18 and Node.js installed.
+The [software evidence](evidence/offline-preparation-20261217.md) records
+both the original baseline and the runtime candidate.
 
 ```bash
 python -m venv .venv

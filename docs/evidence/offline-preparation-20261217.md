@@ -2,10 +2,23 @@
 
 The [rollout checklist](../OFFLINE_DEVICE_ROLLOUT.md) and
 [per-device record](../templates/OFFLINE_DEVICE_RECORD.md) close the missing
-offline-device preparation instructions for V2.14.19. No application behavior,
-security control, official mark, migration, or deployment configuration changed.
+offline-device preparation instructions for V2.14.19. The scoring code,
+service worker, replay rules and official mark authority are unchanged.
 
-## Measured result
+## Python 3.11.18 candidate
+
+At `d1077f885872143a34d1cc25899a7c8386ebd5cf` the six-file suite passed
+the same **50 tests** in 29.817 seconds with zero skips, failures or errors.
+Both JavaScript commands exited 0 on Node.js 26.13.0. The [candidate
+results](offline-preparation-python311-20261217.json) bind the source files
+and the previous test list by SHA-256.
+
+The [runtime prerequisite](../SECURITY_CONTROLS.md#application-runtime)
+changes the application, recovery and CI build targets to address dependency
+and verifier failures on 3.10. Before deployment, check the actual image
+and repeat the per-device rehearsal against its final package.
+
+## Original baseline
 
 At application source `232ba4a979401d76c291585ace4d5548f5a0c7b1`, the focused
 command in the rollout checklist completed on Linux with Python **3.10.21**,
@@ -19,12 +32,10 @@ pytest **9.2.0**, and Node.js **26.13.0**:
 | Default production database guard | Passed as part of pytest; disposable test database fixtures only |
 
 [Machine-readable results](offline-preparation-20261217.json) include individual
-test names, source hashes, counts, and the original JUnit report hash. The source
-under test is unchanged by this documentation patch. Runtime requirements were
+test names, source hashes, counts, and the original JUnit report hash. Runtime requirements were
 installed from the repository, including the existing immutable STRATHMARK
-`c382b3f4e719a8621a373e3fa2ec2400bdb9ecd4` pin. The checked-in runtime target is
-Python 3.10.13; this local run used a newer 3.10 patch release, not an exact
-deployment-wheel certification.
+`c382b3f4e719a8621a373e3fa2ec2400bdb9ecd4` pin. The original runtime target
+was Python 3.10.13. This baseline used a newer 3.10 patch release.
 
 ## What the checks support
 
