@@ -60,6 +60,10 @@ silently assigned to the new account. Do not clear browser site data before all
 scores are reconciled. After this update, prepare offline pages again while
 online; existing pending scores are preserved.
 
+Use the [offline-device rollout checklist](OFFLINE_DEVICE_ROLLOUT.md) to apply
+these controls on each device and record the cold-offline rehearsal. A passing
+software regression suite does not certify a physical browser/device.
+
 Repair-script follow-up instructions refer to the privately configured
 `DATABASE_URL` instead of printing credentials or URL query parameters.
 

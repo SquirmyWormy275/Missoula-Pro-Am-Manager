@@ -7,6 +7,10 @@ and limits the public handicap feed to completed history. Existing credentials a
 preserved. See [Security controls and rollout](docs/SECURITY_CONTROLS.md) before
 preparing offline devices for this update.
 
+For race-day devices, follow the [offline-device preparation and rollout
+checklist](docs/OFFLINE_DEVICE_ROLLOUT.md). It covers account-bound preparation,
+cold-offline rehearsal, queue reconciliation, and a record for each device.
+
 ## Quick Start
 
 The repository pins Python 3.10.13 in `.python-version` and `runtime.txt`.
