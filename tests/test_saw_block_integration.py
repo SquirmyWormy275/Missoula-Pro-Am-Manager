@@ -1344,10 +1344,10 @@ def test_generation_saw_failure_rolls_back_primary_mutation(
     assert any(category == "error" for category, _message in flashes)
 
 
-def test_optional_hook_failure_does_not_break_event_reorder(
+def test_saw_block_failure_rolls_back_event_reorder(
     app, auth_client, monkeypatch,
 ):
-    """A post-commit saw hook failure preserves an event-order mutation."""
+    """The operator must never see a new running order with stale saw stands."""
     from database import db as _db
     from services import saw_block_assignment as sba
 
@@ -1368,14 +1368,10 @@ def test_optional_hook_failure_does_not_break_event_reorder(
         f"/scheduling/{tid}/events/reorder-friday",
         json={"event_ids": expected_order},
     )
-    assert resp.status_code == 200
-
+    assert resp.status_code == 409
+    assert resp.get_json()["code"] == "stand_conflict"
     with app.app_context():
         from models import Tournament
 
         tournament = _db.session.get(Tournament, tid)
-        assert tournament.get_schedule_config()["friday_event_order"] == expected_order
-
-    with auth_client.session_transaction() as session:
-        flashes = list(session.get("_flashes", []))
-    assert any(category == "warning" for category, _message in flashes)
+        assert "friday_event_order" not in tournament.get_schedule_config()

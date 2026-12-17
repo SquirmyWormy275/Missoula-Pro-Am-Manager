@@ -1,5 +1,5 @@
 """
-Heat generation service using snake draft distribution.
+Heat generation with ability grouping, equipment constraints and stand assignment.
 Adapted from STRATHEX tournament_ui.py patterns.
 """
 import logging
@@ -15,10 +15,13 @@ from models import Event, EventResult, Heat, HeatAssignment
 from models.competitor import CollegeCompetitor, ProCompetitor
 from services.gear_sharing import (
     competitors_share_gear_for_event,
+    event_gear_conflicts,
     event_matches_gear_key,
     gear_partner_names,
     get_family_events,
     infer_equipment_categories,
+    is_no_constraint_event,
+    needs_gear_review,
     normalize_event_text,
     normalize_person_name,
 )
@@ -160,43 +163,30 @@ def get_last_gender_excluded(event_id: int) -> list[dict]:
     return list(_last_gender_excluded.get(event_id, []))
 
 
-def _sort_by_ability(competitors: list, event: Event) -> list:
-    """
-    Sort competitors by their ProEventRank before the snake draft.
-
-    Ranked competitors (rank 1 = best) are placed first in ascending order.
-    Competitors with no rank record sort to the end of the list so they are
-    still distributed by snake draft among the unranked group.
-
-    Falls back to the original list order when:
-    - event is None or event_type is not 'pro'
-    - the event has no ranked category
-    - no ProEventRank rows exist for this tournament + category
-    """
-    if event is None or getattr(event, 'event_type', None) != 'pro':
-        return competitors
-
+def _ability_ranks(event: Event) -> dict[int, int]:
+    """Read only this tournament's rankings for the selected pro discipline."""
+    if getattr(event, 'event_type', None) != 'pro':
+        return {}
     category = _rank_category_for_event(event)
-    if category is None:
-        return competitors
+    if not category:
+        return {}
 
-    # Local import to avoid circular imports (established project pattern).
     from models.pro_event_rank import ProEventRank
-
     rows = ProEventRank.query.filter_by(
         tournament_id=event.tournament_id,
         event_category=category,
     ).all()
+    return {row.competitor_id: row.rank for row in rows}
 
-    if not rows:
-        return competitors  # No ranks set — fall back to registration order.
 
-    rank_map = {row.competitor_id: row.rank for row in rows}
-    # Secondary sort by name ensures unranked competitors (float('inf')) are
-    # ordered alphabetically for reproducibility (#23).
+def _sort_by_ability(competitors: list, event: Event, *, ranks=None) -> list:
+    """Order adjacent skill levels together, preserving unranked-only fields."""
+    ranks = _ability_ranks(event) if ranks is None else ranks
+    if not any(c['id'] in ranks for c in competitors):
+        return competitors
     return sorted(
         competitors,
-        key=lambda c: (rank_map.get(c['id'], float('inf')), c.get('name', '')),
+        key=lambda c: (ranks.get(c['id'], float('inf')), c.get('name', '')),
     )
 
 
@@ -214,6 +204,82 @@ def _effective_heat_capacity(
     return capacity
 
 
+def heat_stand_capacity(event: Event) -> int:
+    """Simultaneous stand units, shared by generation and both roster editors."""
+    layout = config.STAND_CONFIGS.get(event.stand_type or '', {})
+    limit = event.max_stands if event.max_stands is not None else layout.get('total', 4)
+    if limit is None or int(limit) <= 0:
+        return 0
+    numbers = _stand_numbers_for_event(event, int(limit), layout)
+    return _effective_heat_capacity(event, int(limit), numbers)
+
+
+def plan_target_stands(event: Event, heat: Heat, incoming: list[int]) -> dict:
+    """Plan the whole edit before writing any rows, including both course runs."""
+    assignments = heat.get_stand_assignments()
+    ids = heat.get_competitors()
+    if set(ids).intersection(incoming):
+        raise HeatGenerationSafetyError('Competitor already appears in the target heat.')
+    capacity = heat_stand_capacity(event)
+    used = {int(v) for v in assignments.values() if v is not None}
+    needed = 1 if event.is_partnered else len(incoming)
+    occupied = len(used) if event.is_partnered else len(ids)
+    if occupied + needed > capacity:
+        raise HeatGenerationSafetyError('The destination heat has no open stand.')
+
+    layout = config.STAND_CONFIGS.get(event.stand_type or '', {})
+    available = _stand_numbers_for_event(event, capacity, layout)
+    if event.stand_type == 'saw_hand':
+        # Stay in the active block, including on a short heat. If empty,
+        # assign_saw_blocks below resolves the block from the running order.
+        available = next(
+            (list(block) for block in layout['groups'] if used.issubset(block)), []
+        )
+        if not available:
+            raise HeatGenerationSafetyError('The heat mixes saw blocks. Recompute saw stands first.')
+    elif event.requires_dual_runs and heat.run_number == 2:
+        available.reverse()
+
+    if event.event_type == 'pro' and not is_no_constraint_event(event):
+        incoming_details = db.session.query(ProCompetitor.gear_sharing_details).filter(
+            ProCompetitor.tournament_id == event.tournament_id,
+            ProCompetitor.id.in_(incoming),
+        ).all()
+        if any(needs_gear_review(details) for details, in incoming_details):
+            raise HeatGenerationSafetyError('Confirm missing gear details in Gear Sharing Manager first.')
+
+    if event.stand_type == 'springboard' and event.event_type == 'pro':
+        left_ids = {
+            row.id for row in ProCompetitor.query.filter(
+                ProCompetitor.tournament_id == event.tournament_id,
+                ProCompetitor.id.in_(ids + incoming),
+                ProCompetitor.is_left_handed_springboard.is_(True),
+            ).all()
+        }
+        if len(left_ids) > 1 or (left_ids and LH_SPRINGBOARD_STAND not in available):
+            raise HeatGenerationSafetyError(
+                'Each left-handed cutter needs a separate heat on the stand 4 dummy.'
+            )
+        if left_ids:
+            # A right-handed cutter may already occupy the dummy. Re-seat
+            # that cutter only when necessary, without changing the roster.
+            left_id = next(iter(left_ids))
+            assignments[str(left_id)] = LH_SPRINGBOARD_STAND
+            available.remove(LH_SPRINGBOARD_STAND)
+            incoming = [cid for cid in incoming if cid != left_id]
+            for cid in ids:
+                if cid != left_id and assignments.get(str(cid)) == LH_SPRINGBOARD_STAND:
+                    del assignments[str(cid)]
+                    incoming.append(cid)
+
+    free = [stand for stand in available if stand not in assignments.values()]
+    if len(free) < (1 if event.is_partnered else len(incoming)):
+        raise HeatGenerationSafetyError('The destination heat has no compatible stand.')
+    for index, cid in enumerate(incoming):
+        assignments[str(cid)] = free[0 if event.is_partnered else index]
+    return assignments
+
+
 def _format_candidate_names(entries: list[dict], *, limit: int = 5) -> str:
     names = [str(entry.get('name') or entry.get('comp_name') or '').strip()
              for entry in entries]
@@ -225,7 +291,7 @@ def _format_candidate_names(entries: list[dict], *, limit: int = 5) -> str:
 
 
 def _event_and_gear_family(event: Event) -> list[Event]:
-    all_events = _get_tournament_events(event)
+    all_events = [e for e in _get_tournament_events(event) if e.event_type == event.event_type]
     return [event, *get_family_events(event, all_events)]
 
 
@@ -275,18 +341,20 @@ def _validate_event_gear_declarations(
     """Reject incomplete declarations that could hide a current-event conflict."""
     relevant_events = _event_and_gear_family(event)
     model = CollegeCompetitor if event.event_type == 'college' else ProCompetitor
-    known_names = {
-        normalize_person_name(comp.name)
-        for comp in model.query.filter_by(
-            tournament_id=event.tournament_id,
-            status='active',
-        ).all()
-    }
+    roster = model.query.filter_by(
+        tournament_id=event.tournament_id, status='active',
+    ).all()
+    known_names = Counter(normalize_person_name(comp.name) for comp in roster)
+    conflicts = event_gear_conflicts(event, roster, relevant_events)
     invalid = []
 
     for competitor in competitors:
+        competitor['gear_conflicts'] = conflicts.get(competitor['id'], set())
         sharing = competitor.get('gear_sharing') or {}
         details = str(competitor.get('gear_sharing_details') or '').strip()
+        if needs_gear_review(details) and not is_no_constraint_event(event):
+            invalid.append(competitor)
+            continue
         if details and not sharing and _free_text_targets_event(details, relevant_events):
             invalid.append(competitor)
             continue
@@ -307,12 +375,15 @@ def _validate_event_gear_declarations(
 
             partner_text = str(raw_partner or '').strip()
             if partner_text.lower().startswith('group:'):
+                if not partner_text[6:].strip():
+                    invalid.append(competitor)
+                    break
                 continue
             partner_names = gear_partner_names(partner_text)
             if not partner_names or any(
                 not (partner_norm := normalize_person_name(partner_name))
                 or partner_norm == self_name
-                or partner_norm not in known_names
+                or known_names[partner_norm] != 1
                 for partner_name in partner_names
             ):
                 invalid.append(competitor)
@@ -528,13 +599,8 @@ def generate_event_heats(
     allow_flight_replacement: bool = False,
 ) -> int:
     """
-    Generate heats for an event using snake draft distribution.
-
-    Snake draft ensures balanced skill distribution across heats:
-    - Heat 1: A (best), F, K, P (worst)
-    - Heat 2: B, G, J, O
-    - Heat 3: C, H, I, N
-    - etc.
+    Build runnable event heats. Ranked pros compete with nearby ranks.
+    Gear, stand limits and complete partner units take priority.
 
     Args:
         event: Event to generate heats for
@@ -623,25 +689,17 @@ def generate_event_heats(
 
     _validate_event_gear_declarations(event, competitors)
 
-    # Get stand configuration; event.max_stands is authoritative when set
     stand_config = config.STAND_CONFIGS.get(event.stand_type, {})
-    max_per_heat = event.max_stands if event.max_stands is not None else stand_config.get('total', 4)
-    if max_per_heat is None or int(max_per_heat) <= 0:
+    effective_capacity = heat_stand_capacity(event)
+    if effective_capacity <= 0:
         raise ValueError(
-            f"{event.display_name} has invalid max_stands={max_per_heat}. "
+            f"{event.display_name} has invalid max_stands={event.max_stands}. "
             'Set max_stands to at least 1 before generating heats.'
         )
-    max_per_heat = int(max_per_heat)
-    stand_numbers = _stand_numbers_for_event(event, max_per_heat, stand_config)
-    effective_capacity = _effective_heat_capacity(
-        event,
-        max_per_heat,
-        stand_numbers,
-    )
-    if effective_capacity <= 0:
+    stand_numbers = _stand_numbers_for_event(event, effective_capacity, stand_config)
+    if event.requires_dual_runs and len(stand_numbers) < 2:
         raise HeatGenerationSafetyError(
-            f'{event.display_name} has no usable stands configured. Configure '
-            'at least one physical stand before generating heats.'
+            f'{event.display_name} needs two courses so every cutter can switch on run 2.'
         )
 
     # Calculate number of heats needed
@@ -699,7 +757,7 @@ def generate_event_heats(
     event.status = 'in_progress'
     db.session.flush()
 
-    # Stock Saw: alternate solo-heat stands across 7 and 8 so consecutive
+    # Stock Saw: alternate solo-heat stands across 1 and 2 so consecutive
     # solos don't pile onto the same physical stand. Must run after the flush
     # above so the HeatAssignment rows reflect the final layout.
     rebalance_stock_saw_solo_stands(event)
@@ -813,6 +871,13 @@ def _get_event_competitors(event: Event) -> list:
         if comp.id in seen_ids:
             continue
         seen_ids.add(comp.id)
+        if event.event_type == 'college' and not event.is_open:
+            entered_count = comp.count_closed_events(_get_tournament_events(event))
+            if entered_count > config.MAX_CLOSED_EVENTS_PER_ATHLETE:
+                raise HeatGenerationSafetyError(
+                    f'{comp.display_name} entered {entered_count} closed events. '
+                    f'The limit is {config.MAX_CLOSED_EVENTS_PER_ATHLETE}. Review registration.'
+                )
 
         # Create EventResult row if one doesn't exist yet (new entrant).
         if comp.id not in existing_result_comp_ids:
@@ -958,9 +1023,7 @@ def _generate_standard_heats(competitors: list, num_heats: int, max_per_heat: in
                               gear_violations: list | None = None,
                               unpaired_log: list | None = None) -> list:
     """
-    Generate heats using snake draft distribution.
-
-    Snake draft ensures each heat has a mix of skill levels.
+    Group ranked pros by ability. Use the existing draft for an unranked field.
 
     For partnered events, each unit (a pair) occupies ONE stand. `max_per_heat`
     therefore counts STANDS, not individual competitors, and num_heats is
@@ -970,11 +1033,12 @@ def _generate_standard_heats(competitors: list, num_heats: int, max_per_heat: in
     (not placed solo) and recorded in ``unpaired_log`` for the route to
     surface. See ``_build_partner_units`` for the matching ladder.
     """
-    competitors = _sort_by_ability(competitors, event)
+    ranks = _ability_ranks(event)
+    competitors = _sort_by_ability(competitors, event, ranks=ranks)
     units = _build_partner_units(competitors, event, unpaired_log=unpaired_log)
-    # Re-sort partner units by composite rank so paired competitors enter the
-    # snake draft in the right ability order (#22).
-    units = _sort_units_by_ability(units, event)
+    if any(c['id'] in ranks for c in competitors):
+        units = _sort_units_by_ability(units, event, ranks=ranks)
+        return _group_ranked_units(units, max_per_heat, event)
 
     is_partnered = bool(event and getattr(event, 'is_partnered', False))
 
@@ -1168,39 +1232,83 @@ def _build_partner_units(
     return units
 
 
-def _sort_units_by_ability(units: list, event: Event) -> list:
-    """
-    Sort partner units by composite ability rank for the snake draft (#22).
-
-    A unit's rank is the minimum rank of its members (best member drives position).
-    Unranked units sort after all ranked units, with alphabetical secondary sort.
-    Falls back to the input order when no ranks are configured.
-    """
-    if event is None or getattr(event, 'event_type', None) != 'pro':
+def _sort_units_by_ability(units: list, event: Event, *, ranks=None) -> list:
+    """Use the best member's rank for a pair. Never split a partner unit."""
+    ranks = _ability_ranks(event) if ranks is None else ranks
+    if not ranks:
         return units
-
-    category = _rank_category_for_event(event)
-    if category is None:
-        return units
-
-    from models.pro_event_rank import ProEventRank
-
-    rows = ProEventRank.query.filter_by(
-        tournament_id=event.tournament_id,
-        event_category=category,
-    ).all()
-
-    if not rows:
-        return units
-
-    rank_map = {row.competitor_id: row.rank for row in rows}
     return sorted(
         units,
         key=lambda unit: (
-            min(rank_map.get(c['id'], float('inf')) for c in unit),
+            min(ranks.get(c['id'], float('inf')) for c in unit),
             min(c.get('name', '') for c in unit),
         ),
     )
+
+
+def _group_ranked_units(units: list, capacity: int, event: Event) -> list:
+    """Keep nearby ranks together unless a physical constraint separates them.
+
+    Each entrant or pair occupies one stand. Fill one heat at a time, checking
+    all previously opened heats for a compatible spot before adding another.
+    For Springboard, reserve the closing group for flagged cutters and fill
+    spare stands there only when necessary. The left-hand dummy is exclusive.
+    """
+    springboard = event.stand_type == 'springboard'
+    regular, slow = [], []
+    for unit in units:
+        target = slow if springboard and unit[0].get('is_slow_springboard') else regular
+        target.append(unit)
+
+    def compatible(unit, group):
+        if len(group) >= capacity:
+            return False
+        if springboard and unit[0].get('is_left_handed') and any(
+            other[0].get('is_left_handed') for other in group
+        ):
+            return False
+        return not any(_has_gear_sharing_conflict(c, other, event)
+                       for c in unit for other in group)
+
+    def pack(ordered_units):
+        groups = []
+        for unit in ordered_units:
+            for group in groups:
+                if compatible(unit, group):
+                    group.append(unit)
+                    break
+            else:
+                groups.append([unit])
+        return groups
+
+    groups = pack(regular)
+    if slow:
+        closing = pack(slow)
+        # Place the nearest compatible regulars with flagged cutters.
+        for group in reversed(closing):
+            for source in reversed(groups):
+                for unit in reversed(source[:]):
+                    if compatible(unit, group):
+                        source.remove(unit)
+                        group.insert(0, unit)
+        groups = [group for group in groups if group] + closing
+
+    # Move only a boundary unit between neighboring groups. This preserves
+    # the order of ranks and avoids a lone fifth entrant on four stands.
+    # The sum of squared group sizes falls on every move.
+    changed = True
+    while changed:
+        changed = False
+        for earlier, later in zip(groups, groups[1:]):
+            if len(earlier) > len(later) + 1 and compatible(earlier[-1], later):
+                later.insert(0, earlier.pop())
+                changed = True
+            elif (len(later) > len(earlier) + 1
+                  and not later[0][0].get('is_slow_springboard')
+                  and compatible(later[0], earlier)):
+                earlier.append(later.pop(0))
+                changed = True
+    return [[c for unit in group for c in unit] for group in groups]
 
 
 def _norm_name(value) -> str:
@@ -1243,14 +1351,13 @@ def _generate_springboard_heats(competitors: list, num_heats: int,
     if not competitors:
         return []
 
-    left_handed = _sort_by_ability(
-        [comp for comp in competitors if comp.get('is_left_handed')],
-        event,
-    )
-    slow_cutters = _sort_by_ability(
-        [comp for comp in competitors if comp.get('is_slow_springboard')],
-        event,
-    )
+    ranks = _ability_ranks(event)
+    if any(c['id'] in ranks for c in competitors):
+        ordered = _sort_by_ability(competitors, event, ranks=ranks)
+        return _group_ranked_units([[c] for c in ordered], max_per_heat, event)
+
+    left_handed = [comp for comp in competitors if comp.get('is_left_handed')]
+    slow_cutters = [comp for comp in competitors if comp.get('is_slow_springboard')]
     slow_ids = {comp['id'] for comp in slow_cutters}
     regular_lh = [comp for comp in left_handed if comp['id'] not in slow_ids]
     slow_lh = [comp for comp in left_handed if comp['id'] in slow_ids]
@@ -1294,10 +1401,7 @@ def _generate_springboard_heats(competitors: list, num_heats: int,
         if failed:
             continue
 
-        remaining = _sort_by_ability(
-            [comp for comp in competitors if comp['id'] not in assigned_ids],
-            event,
-        )
+        remaining = [comp for comp in competitors if comp['id'] not in assigned_ids]
         direction = 1
         heat_idx = 0
         for comp in remaining:
@@ -1364,7 +1468,7 @@ def _generate_saw_heats(competitors: list, num_heats: int,
     captures any entrant whose partner cannot be resolved so the operator
     can fix it in Preflight before regenerating.
     """
-    # Standard snake draft, but limit to 4 per heat for saw events
+    # Each block has four active stands, including for paired entries.
     actual_max = min(max_per_heat, 4)  # Saw groups are 4 each
     num_heats = math.ceil(len(competitors) / actual_max)
 
@@ -1456,39 +1560,33 @@ def _is_list_only_event(event: Event) -> bool:
 
 
 def _stand_numbers_for_event(event: Event, max_per_heat: int, stand_config: dict) -> list[int]:
-    # Missoula rule (DOMAIN_CONTRACT): ALL stock saw — pro and college — runs
-    # on saw stands 7 and 8 only.
-    if _normalize_name(event.name) == _normalize_name('Stock Saw'):
-        return [7, 8][:max_per_heat]
+    if _is_stock_saw(event):
+        return list(config.STOCK_SAW_STANDS[:max_per_heat])
 
     specific = stand_config.get('specific_stands')
     if specific:
         return list(specific)[:max_per_heat]
 
+    if getattr(event, 'stand_type', None) in {
+        'springboard', 'speed_climb', 'obstacle_pole', 'chokerman', 'standing_block', 'cookie_stack',
+    }:
+        max_per_heat = min(max_per_heat, stand_config.get('total', max_per_heat))
     return list(range(1, max_per_heat + 1))
 
 
 def _is_stock_saw(event: Event) -> bool:
-    return _normalize_name(event.name) == _normalize_name('Stock Saw')
+    return (
+        getattr(event, 'stand_type', None) == 'stock_saw'
+        or _normalize_name(getattr(event, 'name', '') or '') == _normalize_name('Stock Saw')
+    )
 
 
 def rebalance_stock_saw_solo_stands(event: Event) -> int:
-    """Normalize Stock Saw stand assignments: pairs always use 7+8, solos
-    alternate 7, 8, 7, 8... across the event in heat_number order so the
-    off-stand can be set up while the on-stand runs.
+    """Keep the two physical Stock Saw positions consistent for both divisions.
 
-    Scope (DOMAIN_CONTRACT): ALL Stock Saw — pro and college — runs on
-    stands 7 and 8 only. Called at the end of heat generation and after any
-    mutation (scratch, move, add). Also repairs the `_next_stand` bug in the
-    flight-builder move route which starts counting from 1 instead of 7 — any
-    competitor mis-assigned to a stand outside [7, 8] is pulled back onto
-    7 or 8 here.
-
-    Walks heats per (run_number, heat_number). Flips the next-solo stand each
-    time a solo is encountered. Runs are balanced independently so run 2
-    alternation starts fresh.
-
-    Returns the number of heats whose stand assignment changed.
+    Pairs occupy both stands. Only solos advance the rotation, which restarts
+    each run. Completed heats are read as history, even on the legacy stands.
+    The caller owns the transaction.
     """
     if not _is_stock_saw(event):
         return 0
@@ -1499,11 +1597,12 @@ def rebalance_stock_saw_solo_stands(event: Event) -> int:
 
     changed_heats = set()
     current_run = None
-    next_solo_stand = 7  # flips per solo within a run
+    first, second = config.STOCK_SAW_STANDS
+    next_solo_stand = first
     for heat in heats:
         if heat.run_number != current_run:
             current_run = heat.run_number
-            next_solo_stand = 7  # reset alternation at run boundary
+            next_solo_stand = first
 
         comp_ids = heat.get_competitors()
         if not comp_ids:
@@ -1533,18 +1632,22 @@ def rebalance_stock_saw_solo_stands(event: Event) -> int:
             if not is_locked and current_stand != next_solo_stand:
                 assignments[str(sole_id)] = next_solo_stand
                 heat_changed = True
-            next_solo_stand = 8 if next_solo_stand == 7 else 7
-        else:
-            # Pair (or larger): stock saw only has 2 stands, so the first two
-            # competitors go to 7 and 8 in comp-order. Extras (shouldn't
-            # happen, but don't crash) fall through to the old behaviour.
-            desired = [7, 8]
-            for i, cid in enumerate(comp_ids[:2]):
+            # Honor the actual last completed solo when that run used the
+            # current field. Legacy stand numbers still consume a rotation.
+            last = current_stand if is_locked and current_stand in (first, second) else next_solo_stand
+            next_solo_stand = second if last == first else first
+        elif not is_locked:
+            if len(comp_ids) > 2:
+                raise HeatGenerationSafetyError(
+                    f'Stock Saw heat {heat.heat_number} exceeds the two physical stands.'
+                )
+            desired = config.STOCK_SAW_STANDS
+            for i, cid in enumerate(comp_ids):
                 try:
                     current_stand = int(assignments.get(str(cid)) or 0)
                 except (TypeError, ValueError):
                     current_stand = 0
-                if not is_locked and current_stand != desired[i]:
+                if current_stand != desired[i]:
                     assignments[str(cid)] = desired[i]
                     heat_changed = True
 
@@ -1590,26 +1693,9 @@ def _competitors_share_gear_for_event(comp1: dict, comp2: dict, event: Event) ->
     Passes all tournament events to enable cascade checking across gear
     families (e.g. sharing an axe for Springboard also conflicts in Underhand).
     """
+    if 'gear_conflicts' in comp1 and 'gear_conflicts' in comp2:
+        return comp2['id'] in comp1['gear_conflicts']
     all_events = _get_tournament_events(event)
-    events_to_check = [event, *get_family_events(event, all_events)]
-
-    # Group entries intentionally name the shared equipment, not another
-    # competitor. Compare the raw group token because person-name
-    # normalization removes the ``group:`` marker used by the generic helper.
-    def group_tokens(comp: dict) -> set[str]:
-        tokens = set()
-        sharing = comp.get('gear_sharing', {}) or {}
-        for key, value in sharing.items():
-            token = str(value or '').strip().lower()
-            if not token.startswith('group:'):
-                continue
-            if any(event_matches_gear_key(candidate, key) for candidate in events_to_check):
-                tokens.add(token)
-        return tokens
-
-    if group_tokens(comp1) & group_tokens(comp2):
-        return True
-
     return competitors_share_gear_for_event(
         str(comp1.get('base_name') or comp1.get('name', '')).strip(),
         comp1.get('gear_sharing', {}) or {},

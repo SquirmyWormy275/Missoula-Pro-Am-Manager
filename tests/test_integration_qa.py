@@ -407,7 +407,7 @@ def test_registration_to_heat_workflow(qa_env):
         assert new_competitor_id in flattened
 
         heat_ranks = [[rank_map[cid] for cid in heat.get_competitors()] for heat in heats]
-        assert heat_ranks == [[1, 4], [2, 3]]
+        assert heat_ranks == [[1, 2], [3, 4]]
 
 
 def test_heat_generation_rule_verification(qa_env):
@@ -529,7 +529,7 @@ def test_heat_generation_rule_verification(qa_env):
 
         uh_rank_map = _rank_map_for_event(app, uh_event_id)
         uh_heat_ranks = [[uh_rank_map[cid] for cid in heat.get_competitors()] for heat in uh_heats]
-        assert uh_heat_ranks == [[1, 4], [2, 3]]
+        assert uh_heat_ranks == [[1, 2], [3, 4]]
 
         # Each event's heats must partition its own competitor pool
         # disjointly, but heats across *different* events can legitimately

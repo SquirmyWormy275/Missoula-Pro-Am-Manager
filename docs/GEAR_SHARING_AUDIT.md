@@ -1,5 +1,9 @@
 # Gear Sharing Audit
 
+> Historical audit. See [scheduling verification](SCHEDULING_VERIFICATION.md)
+> for shared items with several borrowers, handling of intact saw pairs,
+> and checks on saved heat assignments.
+
 Read-only audit of the gear-sharing pipeline: parse → store → consume → conflict-resolve.
 Date: 2026-04-18. Scope: source-of-truth review for the bug "OP Saw and Cookie Stack
 SHARING entries from the entry form are not appearing in the gear-sharing module," plus

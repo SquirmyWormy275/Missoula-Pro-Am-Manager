@@ -7,8 +7,8 @@ from flask import abort, flash, redirect, render_template, request, url_for
 from flask_login import current_user
 from sqlalchemy.orm.exc import StaleDataError
 
-import config
 import strings as text
+from config import MAX_CLOSED_EVENTS_PER_ATHLETE
 from database import db
 from models import Event, EventResult, Flight, Heat, Tournament
 from models.competitor import CollegeCompetitor, ProCompetitor
@@ -18,13 +18,13 @@ from services.flight_builder import (
     lock_tournament_schedule,
     serialize_sqlite_schedule_writer,
 )
+from services.heat_generator import plan_target_stands
 
 from . import (
     _build_signup_rows,
     _is_list_only_event,
     _load_competitor_lookup,
     _max_per_heat,
-    _normalize_name,
     _signed_up_competitors,
     scheduling_bp,
 )
@@ -60,47 +60,15 @@ def _reject_roster_edit_after_flight_start(tournament_id: int, event_id: int):
 
 
 def _gear_conflicts_for_heat_change(event: Event, competitor_id: int, target_heats: list[Heat]) -> list[str]:
-    """Return pro competitors who would share gear with a pending heat change."""
-    if event.event_type != 'pro':
-        return []
+    """Apply the same gear checks to late entries, moves and drag operations."""
+    from services.gear_sharing import event_gear_conflicts
 
-    mover = ProCompetitor.query.filter_by(
-        id=competitor_id,
-        tournament_id=event.tournament_id,
-        status='active',
-    ).first()
-    if mover is None:
-        return []
-
-    target_ids = {
-        competitor_id
-        for heat in target_heats
-        for competitor_id in heat.get_competitors()
-        if competitor_id != mover.id
-    }
-    if not target_ids:
-        return []
-
-    from services.gear_sharing import competitors_share_gear_for_event
-
-    all_events = Event.query.filter_by(tournament_id=event.tournament_id).all()
-    target_competitors = ProCompetitor.query.filter(
-        ProCompetitor.id.in_(target_ids),
-        ProCompetitor.tournament_id == event.tournament_id,
-        ProCompetitor.status == 'active',
-    ).all()
-    return [
-        competitor.name
-        for competitor in target_competitors
-        if competitors_share_gear_for_event(
-            mover.name,
-            mover.get_gear_sharing(),
-            competitor.name,
-            competitor.get_gear_sharing(),
-            event,
-            all_events=all_events,
-        )
-    ]
+    model = CollegeCompetitor if event.event_type == 'college' else ProCompetitor
+    roster = model.query.filter_by(tournament_id=event.tournament_id, status='active').all()
+    events = Event.query.filter_by(tournament_id=event.tournament_id, event_type=event.event_type).all()
+    conflicts = event_gear_conflicts(event, roster, events).get(competitor_id, set())
+    target_ids = {cid for heat in target_heats for cid in heat.get_competitors()}
+    return [person.name for person in roster if person.id in conflicts & target_ids]
 
 
 @scheduling_bp.route('/<int:tournament_id>/event/<int:event_id>/heats')
@@ -216,7 +184,8 @@ def generate_heats(tournament_id, event_id):
     # Gear-sharing integrity gate for pro events: block generation when any enrolled
     # competitor has unstructured gear details but no structured gear_sharing map.
     # This prevents silently building heats with unresolved gear conflicts.
-    if event.event_type == 'pro':
+    from services.gear_sharing import is_no_constraint_event, needs_gear_review
+    if event.event_type == 'pro' and not is_no_constraint_event(event):
         enrolled_ids = {
             r.competitor_id
             for r in EventResult.query.filter_by(event_id=event.id, competitor_type='pro').all()
@@ -228,8 +197,9 @@ def generate_heats(tournament_id, event_id):
                     ProCompetitor.tournament_id == tournament_id,
                     ProCompetitor.status == 'active',
                 ).all()
-                if str(getattr(c, 'gear_sharing_details', '') or '').strip()
-                and not c.get_gear_sharing()
+                if needs_gear_review(c.gear_sharing_details) or (
+                    str(c.gear_sharing_details or '').strip() and not c.get_gear_sharing()
+                )
             ]
             if unresolved_gear:
                 names = ', '.join(c.name for c in unresolved_gear[:5])
@@ -238,7 +208,7 @@ def generate_heats(tournament_id, event_id):
                     f'Heat generation blocked: {len(unresolved_gear)} competitor(s) in '
                     f'{event.display_name} have unstructured gear-sharing notes — '
                     f'{names}{extra}. '
-                    'Parse gear details in the Gear Sharing Manager first, or run Preflight Auto-Fix.',
+                    'Confirm each loan in Gear Sharing Manager before generating heats.',
                     'error'
                 )
                 return redirect(url_for('scheduling.event_heats',
@@ -504,45 +474,25 @@ def move_competitor_between_heats(tournament_id, event_id):
         )
         return redirect(url_for('scheduling.event_heats', tournament_id=tournament_id, event_id=event_id))
 
-    comp_type = event.event_type  # 'pro' or 'college'
-    for source, target in zip(from_pairs, to_pairs):
-        source_ids = source.get_competitors()
-        if competitor_id not in source_ids:
-            flash('Competitor is not in the selected source heat.', 'error')
-            return redirect(url_for('scheduling.event_heats', tournament_id=tournament_id, event_id=event_id))
-        target_ids = target.get_competitors()
-        if competitor_id in target_ids:
-            continue
-        # One roster write per heat, membership and stands together. This was
-        # a mutator call, a hand-rolled edit of the stand dict written straight
-        # to the column, and a sync_assignments to copy the pair into the rows,
-        # per side: six writes to move one competitor between two heats.
-        #
-        # `target_ids` is deliberately still the roster from BEFORE the move,
-        # which is what `_next_open_stand` was given when an `add_competitor`
-        # sat above this. The mover is appended only in the set_roster call.
-        source_ids.remove(competitor_id)
-        source_assignments = source.get_stand_assignments()
-        source_assignments.pop(str(competitor_id), None)
-
-        target_assignments = target.get_stand_assignments()
-        target_assignments[str(competitor_id)] = _next_open_stand(
-            target_ids, target_assignments, event)
-
-        source.set_roster(comp_type, source_ids, source_assignments)
-        target.set_roster(comp_type, target_ids + [competitor_id],
-                          target_assignments)
-
-    # Stock Saw: a move can leave a solo on the same stand as its neighbour —
-    # re-alternate 7/8 across all solo heats in this event.
-    try:
-        from services.heat_generator import rebalance_stock_saw_solo_stands
-        rebalance_stock_saw_solo_stands(event)
-    except Exception:
-        pass  # Rebalance failure must not block the move.
+    if any(competitor_id not in heat.get_competitors() for heat in from_pairs):
+        flash('Competitor is not in the selected source heat.', 'error')
+        return redirect(url_for('scheduling.event_heats', tournament_id=tournament_id, event_id=event_id))
 
     try:
+        planned = [plan_target_stands(event, heat, [competitor_id]) for heat in to_pairs]
+        for source, target, assignments in zip(from_pairs, to_pairs, planned):
+            source_ids = source.get_competitors()
+            source_ids.remove(competitor_id)
+            source_assignments = source.get_stand_assignments()
+            source_assignments.pop(str(competitor_id), None)
+            source.set_roster(event.event_type, source_ids, source_assignments)
+            target.set_roster(event.event_type, target.get_competitors() + [competitor_id], assignments)
+        _finish_stand_edit(event)
         db.session.commit()
+    except (ValueError, RuntimeError) as exc:
+        db.session.rollback()
+        flash(f'Move blocked: {exc}', 'error')
+        return redirect(url_for('scheduling.event_heats', tournament_id=tournament_id, event_id=event_id))
     except StaleDataError:
         db.session.rollback()
         flash(_STALE_HEAT_DATA_FLASH, 'warning')
@@ -552,23 +502,16 @@ def move_competitor_between_heats(tournament_id, event_id):
     return redirect(url_for('scheduling.event_heats', tournament_id=tournament_id, event_id=event_id))
 
 
-def _next_open_stand(target_ids: list, assignments: dict, event: Event):
-    """Return next available stand number for a target heat."""
-    stand_config = config.STAND_CONFIGS.get(event.stand_type or '', {})
-    total = event.max_stands if event.max_stands is not None else stand_config.get('total', max(len(target_ids), 1))
+def _finish_stand_edit(event: Event) -> None:
+    """Commit stand changes and the roster together, or neither."""
+    from services.heat_generator import rebalance_stock_saw_solo_stands
+
+    db.session.flush()
     if event.stand_type == 'saw_hand':
-        total = min(total, 4)
-    if event.event_type == 'college' and _normalize_name(event.name) == _normalize_name('Stock Saw'):
-        available = [7, 8]
-    elif stand_config.get('specific_stands'):
-        available = list(stand_config['specific_stands'])
+        from services.saw_block_assignment import assign_saw_blocks
+        assign_saw_blocks(db.session.get(Tournament, event.tournament_id), commit=False)
     else:
-        available = list(range(1, total + 1))
-    used = {int(v) for v in assignments.values() if str(v).isdigit()}
-    for stand in available:
-        if stand not in used:
-            return stand
-    return available[0] if available else None
+        rebalance_stock_saw_solo_stands(event)
 
 
 def _current_user_id() -> int | None:
@@ -742,6 +685,14 @@ def add_to_heat(tournament_id, event_id):
         )
         return redirect(url_for('scheduling.event_heats', tournament_id=tournament_id, event_id=event_id))
 
+    if (event.event_type == 'college' and not event.is_open
+            and comp.closed_event_count > MAX_CLOSED_EVENTS_PER_ATHLETE):
+        flash(
+            f'{comp.display_name} exceeds the limit of {MAX_CLOSED_EVENTS_PER_ATHLETE} closed events. '
+            'Correct registration before adding the competitor.', 'error',
+        )
+        return redirect(url_for('scheduling.event_heats', tournament_id=tournament_id, event_id=event_id))
+
     comp_name = comp.display_name
 
     run_numbers = [1, 2] if event.requires_dual_runs else [heat.run_number]
@@ -804,28 +755,10 @@ def add_to_heat(tournament_id, event_id):
             result.throwoff_pending = False
             result.is_flagged = False
 
-        # For dual-run events, add to both run heats
-        for target in target_heats:
-            if competitor_id in target.get_competitors():
-                continue
-
-            # One roster write. Unlike the move above, `_next_open_stand` here
-            # is given the roster that ALREADY includes the returning
-            # competitor, because the `add_competitor` this replaced ran before
-            # the roster was re-read. Same input, same stand.
-            target_ids = target.get_competitors() + [competitor_id]
-            assignments = target.get_stand_assignments()
-            assignments[str(competitor_id)] = _next_open_stand(
-                target_ids, assignments, event)
-            target.set_roster(comp_type, target_ids, assignments)
-
-        # Stock Saw: adding a competitor can turn a solo heat into a pair or
-        # vice versa — re-alternate 7/8 across remaining solos.
-        try:
-            from services.heat_generator import rebalance_stock_saw_solo_stands
-            rebalance_stock_saw_solo_stands(event)
-        except Exception:
-            pass  # Rebalance failure must not block the add.
+        planned = [plan_target_stands(event, target, [competitor_id]) for target in target_heats]
+        for target, assignments in zip(target_heats, planned):
+            target.set_roster(comp_type, target.get_competitors() + [competitor_id], assignments)
+        _finish_stand_edit(event)
 
         invalidate_tournament_caches(tournament_id)
         log_action('heat_add_competitor', 'event', event.id, {
@@ -939,6 +872,7 @@ def delete_heat(tournament_id, event_id, heat_id):
                 new_number += 1
             h.heat_number = seen_numbers[h.heat_number]
 
+        _finish_stand_edit(event)
         invalidate_tournament_caches(tournament_id)
         log_action('heat_deleted', 'event', event.id, {
             'deleted_heat_number': heat_number,

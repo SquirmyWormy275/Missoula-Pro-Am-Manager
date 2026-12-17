@@ -136,6 +136,12 @@ def _seed_two_event_show(session):
     p1b = _make_pro_event(session, t, "Pro 1-Board", "springboard", max_stands=2)
     op = _make_pro_event(session, t, "Obstacle Pole", "obstacle_pole", max_stands=2)
 
+    # Give the one-click route a real registration list to generate from.
+    # Without it the fixture skipped generation and left unassigned stands.
+    for index, person in enumerate(comps):
+        person.set_events_entered([p1b.id if index < 6 else op.id])
+    session.flush()
+
     # 3 heats each, 2 competitors per heat, rotating competitor pool.
     for i in range(3):
         _make_heat(session, p1b, i + 1, [comps[i * 2].id, comps[i * 2 + 1].id])

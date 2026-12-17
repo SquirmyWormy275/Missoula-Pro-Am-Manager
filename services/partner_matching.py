@@ -143,6 +143,15 @@ def _gender_pair_is_valid(event: Event, a, b) -> bool:
     )
 
 
+def partner_repair_is_locked(event: Event) -> bool:
+    """The same scoring lock applies in the partner queue and gear manager."""
+    return (
+        event.status == "completed"
+        or event.is_finalized
+        or EventResult.query.filter_by(event_id=event.id, status="completed").first() is not None
+    )
+
+
 def get_partner_repair_cases(event: Event) -> list[dict]:
     """Return current malformed pair declarations that require a decision.
 

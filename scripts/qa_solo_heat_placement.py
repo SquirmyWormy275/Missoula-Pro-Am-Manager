@@ -227,12 +227,12 @@ def _case_stock_saw_19_men(app) -> None:
             f"expected 19 unique placements, got {len(all_comp_ids)} total / {len(set(all_comp_ids))} unique",
         )
 
-    # Stand numbers are in the college-stock-saw whitelist [7, 8].
+    # Stand numbers are in the college-stock-saw whitelist [1, 2].
     stands = sorted({s for _, a in layout for s, _ in a})
-    if stands and set(stands).issubset({7, 8}):
-        record("PASS", f"Stand numbers in the 7/8 whitelist (got {stands})")
+    if stands and set(stands).issubset({1, 2}):
+        record("PASS", f"Stand numbers in the 1/2 whitelist (got {stands})")
     else:
-        record("FAIL", "Stand numbers outside 7/8 whitelist", f"got {stands}")
+        record("FAIL", "Stand numbers outside 1/2 whitelist", f"got {stands}")
 
 
 def _case_stock_saw_13_women(app) -> None:

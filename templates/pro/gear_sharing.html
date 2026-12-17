@@ -40,7 +40,7 @@
             <!-- Complete all one-sided pairs -->
             <form method="POST"
                   action="{{ url_for('registration.pro_gear_complete_pairs', tournament_id=tournament.id) }}"
-                  data-confirm="Write reciprocal entries for all one-sided gear pairs?">
+                  data-confirm="Mirror one-sided loans where possible? Partner confirmations and named equipment groups stay unchanged.">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <button type="submit" class="btn btn-outline-primary btn-sm">Complete All Pairs</button>
             </form>
@@ -48,15 +48,15 @@
             <!-- Auto-populate partner fields from gear sharing -->
             <form method="POST"
                   action="{{ url_for('registration.pro_gear_auto_partners', tournament_id=tournament.id) }}"
-                  data-confirm="Copy gear-sharing entries into partner fields for partnered events?">
+                  data-confirm="Fill empty partner fields from matching USING confirmations? Existing teams and equipment loans stay in place.">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <button type="submit" class="btn btn-outline-primary btn-sm">Auto-Populate Partners</button>
+                <button type="submit" class="btn btn-outline-primary btn-sm">Apply Confirmed Partners</button>
             </form>
 
             <!-- Cleanup scratched competitors' gear entries -->
             <form method="POST"
                   action="{{ url_for('registration.pro_gear_cleanup_scratched', tournament_id=tournament.id) }}"
-                  data-confirm="Remove all gear-sharing entries referencing scratched competitors?">
+                  data-confirm="Remove scratched names and keep remaining borrowers of the same item linked?">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <button type="submit" class="btn btn-outline-secondary btn-sm">Cleanup Scratched</button>
             </form>
@@ -64,7 +64,7 @@
             <!-- Cleanup gear entries for events competitor is not enrolled in -->
             <form method="POST"
                   action="{{ url_for('registration.pro_gear_cleanup_non_enrolled', tournament_id=tournament.id) }}"
-                  data-confirm="Remove gear-sharing entries pointing at events the competitor is not enrolled in?">
+                  data-confirm="Clear entries for events the athlete did not enter? Loans still needed to separate active competitors will stay in place.">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <button type="submit" class="btn btn-outline-secondary btn-sm">Cleanup Non-Enrolled</button>
             </form>
@@ -78,13 +78,13 @@
             </form>
 
             <!-- Sync / fix heat conflicts -->
-            {% if report.stats.conflicts > 0 %}
+            {% if report.pro_conflicts %}
             <form method="POST"
                   action="{{ url_for('registration.pro_gear_sync_heats', tournament_id=tournament.id) }}"
-                  data-confirm="Attempt to auto-fix {{ report.stats.conflicts }} gear conflict(s) by swapping competitors between heats?">
+                  data-confirm="Try to move whole entries between pending pro heats to resolve {{ report.pro_conflicts|length }} conflict(s)?">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <button type="submit" class="btn btn-danger btn-sm">
-                    Sync Heat Conflicts ({{ report.stats.conflicts }})
+                    Sync Heat Conflicts ({{ report.pro_conflicts|length }} pro)
                 </button>
             </form>
             {% else %}
@@ -92,11 +92,36 @@
                   action="{{ url_for('registration.pro_gear_sync_heats', tournament_id=tournament.id) }}"
                   data-confirm="Scan all pro heats for gear conflicts?">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <button type="submit" class="btn btn-outline-secondary btn-sm">Sync Heats</button>
+                <button type="submit" class="btn btn-outline-secondary btn-sm">Sync Pro Heats</button>
             </form>
             {% endif %}
         </div>
     </div>
+
+    {% if report.missing_details %}
+    <section class="alert alert-danger mb-4" id="missing-gear-details">
+        <h2 class="h5">Confirm missing gear declarations</h2>
+        <p>These athletes marked gear sharing without naming the item or the other users.
+            Check with each athlete before releasing the schedule.</p>
+        <p>For a shared item, <a href="#create-gear-group" class="alert-link">create a group</a>
+            with everyone who uses it, or <a href="#edit-gear-entry" class="alert-link">add the lender</a>
+            to the athlete’s event. Already recorded loans stay in place.</p>
+        <ul class="list-unstyled mb-0">
+        {% for person in report.missing_details %}
+            <li class="d-flex flex-wrap gap-2 align-items-center justify-content-between py-1">
+                <strong>{{ person.name }}</strong>
+                <form method="POST" action="{{ url_for('registration.pro_gear_update', tournament_id=tournament.id) }}"
+                      data-confirm="Has this athlete confirmed that no additional loan is missing?">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="competitor_id" value="{{ person.id }}">
+                    <input type="hidden" name="review_action" value="no_missing_loan">
+                    <button class="btn btn-outline-dark btn-sm" type="submit">Confirm no additional loan</button>
+                </form>
+            </li>
+        {% endfor %}
+        </ul>
+    </section>
+    {% endif %}
 
     <!-- Summary stat cards -->
     <div class="row g-3 mb-4">
@@ -186,6 +211,20 @@
     </div>
     {% endif %}
 
+    {% if report.college_conflicts %}
+    <section class="alert alert-danger mb-4">
+        <h2 class="h5">College heat conflicts</h2>
+        <p>Move a complete entry or rebuild the pending event. Check both courses before printing.</p>
+        <ul class="mb-0">
+        {% for row in report.college_conflicts %}
+            <li><a class="alert-link" href="{{ url_for('scheduling.event_heats', tournament_id=tournament.id, event_id=row.event.id) }}">
+                {{ row.event.display_name }}, Heat {{ row.heat.heat_number }}, Run {{ row.heat.run_number }}</a>
+                · {{ row.comp_a.display_name }} and {{ row.comp_b.display_name }}</li>
+        {% endfor %}
+        </ul>
+    </section>
+    {% endif %}
+
     <!-- Gear group size warnings -->
     {% if report.group_warnings %}
     <div class="alert alert-warning mb-4">
@@ -224,7 +263,7 @@
                         data-event-key="{{ entry.event_key }}"
                         data-comp-name="{{ entry.competitor.display_name|e }}">
                         <td><strong>{{ entry.competitor.display_name }}</strong></td>
-                        <td>{{ entry.event_label }}</td>
+                        <td>{{ entry.event_label }}{% if entry.is_using %} · USING{% endif %}</td>
                         <td class="partner-cell">
                             <span class="partner-display">
                                 {% if entry.partner_raw %}
@@ -266,6 +305,7 @@
                                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                     <input type="hidden" name="competitor_id" value="{{ entry.competitor.id }}">
                                     <input type="hidden" name="event_key" value="{{ entry.event_key }}">
+                                    <input type="hidden" name="original_partner" value="{{ entry.partner_raw }}">
                                     <button type="submit" class="btn btn-outline-danger">Remove</button>
                                 </form>
                             </div>
@@ -321,7 +361,7 @@
                             <td>{{ group.event_label }}</td>
                             <td>
                                 {% if group.has_unconfirmed %}
-                                <span class="badge bg-warning text-dark" title="Some members in this group have unconfirmed (one-sided) entries. Use Complete All Pairs to write both sides.">Unconfirmed</span>
+                                <span class="badge bg-warning text-dark" title="Some loans were recorded by one person. Verify the item and borrowers with them.">Unconfirmed</span>
                                 {% else %}
                                 <span class="badge bg-success">Confirmed</span>
                                 {% endif %}
@@ -334,17 +374,21 @@
                                 {% endif %}
                             </td>
                             <td>
+                                {% if group.edit_pair %}
                                 <div class="btn-group btn-group-sm">
                                     <button type="button" class="btn btn-outline-secondary btn-sm"
                                             data-bs-toggle="modal" data-bs-target="#editGearModal"
-                                            data-competitor-id="{{ group.members[0].id }}"
-                                            data-competitor-name="{{ group.members[0].name }}"
+                                            data-competitor-id="{{ group.edit_pair.comp_a.id }}"
+                                            data-competitor-name="{{ group.edit_pair.comp_a.name }}"
                                             data-event-key="{{ group.event_keys|list|first }}"
                                             data-event-label="{{ group.event_label }}"
-                                            data-partner="{{ group.members[1].name if group.members|length > 1 else '' }}">
+                                            data-partner="{{ group.edit_pair.comp_b.name }}">
                                         Edit
                                     </button>
                                 </div>
+                                {% else %}
+                                <a href="#edit-gear-entry" class="btn btn-sm btn-outline-secondary">Edit a loan</a>
+                                {% endif %}
                             </td>
                         </tr>
                         {% endfor %}
@@ -355,7 +399,22 @@
     </div>
     {% endif %}
 
-    {% if not report.pro_groups and not report.pro_unresolved %}
+    {% if report.confirmations %}
+    <details class="mb-4">
+        <summary>Partner confirmations ({{ report.confirmations|length }})</summary>
+        <p>These athletes marked USING for a partnered event. Verify their teams before generating heats.</p>
+        <ul>
+        {% for row in report.confirmations %}
+            <li>{{ row.event_label }} · {{ row.comp_a.name }} and {{ row.comp_b.name }}
+                {% if row.reciprocal %}· Both declared USING{% else %}· Only {{ row.comp_a.name }} declared USING{% endif %}
+            </li>
+        {% endfor %}
+        </ul>
+    </details>
+    {% endif %}
+
+    {% if not report.pro_groups and not report.pro_unresolved and not report.missing_details
+          and not report.named_groups and not report.confirmations %}
     <div class="alert alert-info mb-4">
         No pro gear-sharing entries found for this tournament.
         {% if report.unparsed_count > 0 %}
@@ -366,10 +425,10 @@
     {% endif %}
 
     <!-- Named Gear Groups (explicit group: entries — multiple pairs sharing one piece of equipment) -->
-    {% if gear_groups %}
+    {% if report.named_groups %}
     <div class="card mb-4">
         <div class="card-header d-flex justify-content-between align-items-center">
-            <h6 class="mb-0">Named Gear Groups ({{ gear_groups|length }})</h6>
+            <h6 class="mb-0">Named Gear Groups ({{ report.named_groups|length }})</h6>
             <button class="btn btn-sm btn-outline-secondary" type="button"
                     data-bs-toggle="collapse" data-bs-target="#gearGroupsBody">
                 Toggle
@@ -382,24 +441,26 @@
                         <tr>
                             <th>Group Name</th>
                             <th>Members</th>
-                            <th>Event Key</th>
+                            <th>Event</th>
                             <th>Actions</th>
                         </tr>
                     </thead>
                     <tbody>
-                        {% for gname, members in gear_groups.items() %}
-                        <tr>
-                            <td><strong>{{ gname }}</strong></td>
-                            <td>{{ members|map(attribute='competitor')|map(attribute='name')|join(', ') }}</td>
-                            <td><code>{{ members[0].event_key if members else '' }}</code></td>
+                        {% for group in report.named_groups %}
+                        <tr class="{{ 'table-danger' if group.heat_conflict else '' }}">
+                            <td><strong>{{ group.name }}</strong>
+                                {% if group.heat_conflict %}<span class="badge bg-danger">Conflict</span>{% endif %}
+                            </td>
+                            <td>{{ group.members|map(attribute='name')|join(', ') }}</td>
+                            <td>{{ group.event_label }}</td>
                             <td>
                                 <form method="POST"
                                       action="{{ url_for('registration.pro_gear_group_remove', tournament_id=tournament.id) }}"
                                       class="d-inline"
-                                      data-confirm="Remove all members from gear group {{ gname }}?">
+                                      data-confirm="Remove all members of {{ group.name }} for {{ group.event_label }}?">
                                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                                    <input type="hidden" name="group_name" value="{{ gname }}">
-                                    <input type="hidden" name="event_key" value="{{ members[0].event_key if members else '' }}">
+                                    <input type="hidden" name="group_name" value="{{ group.name }}">
+                                    <input type="hidden" name="event_key" value="{{ group.event_key }}">
                                     <input type="hidden" name="remove_all" value="on">
                                     <button type="submit" class="btn btn-outline-danger btn-sm">Remove Group</button>
                                 </form>
@@ -413,30 +474,32 @@
     </div>
     {% endif %}
 
-    <!-- Create Gear Group -->
-    <div class="card mb-4">
+    {% macro group_form(division, events, competitors, endpoint) %}
+    {% set college = division == 'college' %}
+    <div class="card mb-4" id="{{ 'create-college-gear-group' if college else 'create-gear-group' }}">
         <div class="card-header">
-            <h6 class="mb-0">Create Gear Group</h6>
+            <h6 class="mb-0">{{ 'Create College Gear Group' if college else 'Create Gear Group' }}</h6>
         </div>
         <div class="card-body">
             <p class="text-muted small mb-3">
-                Use gear groups when multiple partnered pairs share one saw (e.g., two Double Buck pairs using the same crosscut).
-                All members of the group will be placed in separate heats automatically.
+                Choose one item and select everyone who uses it, including the owner.
+                Separate entries use different heats. Confirmed partners cutting together share one stand.
+                This replaces the selected athletes’ entry for this event.
             </p>
-            <form method="POST" action="{{ url_for('registration.pro_gear_group_create', tournament_id=tournament.id) }}"
+            <form method="POST" action="{{ url_for(endpoint, tournament_id=tournament.id) }}"
                   class="row g-3">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <div class="col-md-3">
                     <label class="form-label form-label-sm">Group Name</label>
                     <input type="text" name="group_name" class="form-control form-control-sm"
                            placeholder="e.g. saw_1" required>
-                    <div class="form-text">Short identifier, no spaces.</div>
+                    <div class="form-text">Use a different name for each physical item{% if college %}, e.g. UM-A-red{% endif %}.</div>
                 </div>
                 <div class="col-md-3">
                     <label class="form-label form-label-sm">Event</label>
                     <select name="event_key" class="form-select form-select-sm" required>
                         <option value="">-- select --</option>
-                        {% for e in pro_events %}
+                        {% for e in events %}
                         <option value="{{ e.id }}">{{ e.display_name }}</option>
                         {% endfor %}
                         <option value="category:crosscut">Category: Crosscut / Handsaw</option>
@@ -447,8 +510,8 @@
                 <div class="col-md-4">
                     <label class="form-label form-label-sm">Competitors in Group</label>
                     <select name="competitor_ids" class="form-select form-select-sm" multiple required size="4">
-                        {% for c in pro_comps %}
-                        <option value="{{ c.id }}">{{ c.name }}</option>
+                        {% for c in competitors %}
+                        <option value="{{ c.id }}">{{ c.display_name if college else c.name }}{% if college or c.id in ambiguous_ids %} (#{{ c.id }}){% endif %}</option>
                         {% endfor %}
                     </select>
                     <div class="form-text">Hold Ctrl / Cmd to select multiple.</div>
@@ -460,8 +523,11 @@
         </div>
     </div>
 
+    {% endmacro %}
+    {{ group_form('pro', pro_events, pro_comps, 'registration.pro_gear_group_create') }}
+
     <!-- Add / Update Gear Entry -->
-    <div class="card mb-4">
+    <div class="card mb-4" id="edit-gear-entry">
         <div class="card-header">
             <h6 class="mb-0">Add / Update Gear Entry</h6>
         </div>
@@ -477,7 +543,7 @@
                     <select name="competitor_id" class="form-select form-select-sm" required>
                         <option value="">-- select --</option>
                         {% for c in pro_comps %}
-                        <option value="{{ c.id }}">{{ c.name }}</option>
+                        <option value="{{ c.id }}">{{ c.name }}{% if c.id in ambiguous_ids %} (#{{ c.id }}){% endif %}</option>
                         {% endfor %}
                     </select>
                 </div>
@@ -510,6 +576,10 @@
             </form>
         </div>
     </div>
+
+    {% if college_comps and college_events %}
+    {{ group_form('college', college_events, college_comps, 'registration.college_gear_group_create') }}
+    {% endif %}
 
     <!-- College gear constraints (with inline edit/remove) -->
     {% if report.college_constraints or (college_comps is defined and college_comps) %}
@@ -554,7 +624,7 @@
                                 </span>
                                 <span class="college-partner-edit d-none">
                                     <input type="text" class="form-control form-control-sm college-partner-input"
-                                           value="{{ row.partner or '' }}" style="min-width:140px">
+                                           value="{{ row.partner or '' }}" list="collegeGearPeople" style="min-width:140px">
                                 </span>
                             </td>
                             <td>
@@ -578,6 +648,7 @@
                                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                         <input type="hidden" name="competitor_id" value="{{ row.competitor.id }}">
                                         <input type="hidden" name="event_key" value="{{ row.event_key }}">
+                                        <input type="hidden" name="original_partner" value="{{ row.partner }}">
                                         <button type="submit" class="btn btn-outline-danger btn-sm">Remove</button>
                                     </form>
                                 </div>
@@ -621,7 +692,10 @@
                     <div class="col-md-3">
                         <label class="form-label form-label-sm">Partner Name</label>
                         <input type="text" name="partner_name" class="form-control form-control-sm"
-                               placeholder="Partner name" required>
+                               placeholder="Exact name as registered" list="collegeGearPeople" required>
+                        <datalist id="collegeGearPeople">
+                            {% for c in college_comps %}<option value="{{ c.name }}">{{ c.display_name }}</option>{% endfor %}
+                        </datalist>
                     </div>
                     <div class="col-md-3">
                         <button type="submit" class="btn btn-outline-info btn-sm w-100">Save</button>
@@ -642,6 +716,7 @@
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="competitor_id" id="modalCompetitorId">
                 <input type="hidden" name="event_key" id="modalEventKey">
+                <input type="hidden" name="original_partner" id="modalOriginalPartner">
                 <div class="modal-header">
                     <h5 class="modal-title" id="editGearModalLabel">Edit Gear Sharing</h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
@@ -666,7 +741,7 @@
                             {% endfor %}
                         </datalist>
                         <div class="form-text">
-                            Leave blank to remove this entry. Reciprocal entry on the partner will also be written.
+                            Correct this name or leave it blank to remove it. Other borrowers keep their entries.
                         </div>
                     </div>
                 </div>
@@ -687,6 +762,7 @@
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="competitor_id" id="collegeModalCompId">
                 <input type="hidden" name="event_key" id="collegeModalEventKey">
+                <input type="hidden" name="original_partner" id="collegeModalOriginalPartner">
                 <div class="modal-header">
                     <h5 class="modal-title">Edit College Gear Entry</h5>
                     <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
@@ -703,7 +779,7 @@
                     <div class="mb-3">
                         <label class="form-label">Gear Partner Name</label>
                         <input type="text" class="form-control" name="partner_name"
-                               id="collegeModalPartnerName" placeholder="Partner name" required>
+                               id="collegeModalPartnerName" placeholder="Exact name as registered" list="collegeGearPeople" required>
                     </div>
                 </div>
                 <div class="modal-footer">
@@ -732,6 +808,7 @@
             document.getElementById('modalCompetitorName').textContent = btn.dataset.competitorName || '';
             document.getElementById('modalEventLabel').textContent = btn.dataset.eventLabel || '';
             document.getElementById('modalPartnerName').value = btn.dataset.partner || '';
+            document.getElementById('modalOriginalPartner').value = btn.dataset.partner || '';
         });
     }
 
@@ -746,197 +823,76 @@
             document.getElementById('collegeModalCompName').textContent = btn.dataset.competitorName || '';
             document.getElementById('collegeModalEventLabel').textContent = btn.dataset.eventLabel || '';
             document.getElementById('collegeModalPartnerName').value = btn.dataset.partner || '';
+            document.getElementById('collegeModalOriginalPartner').value = btn.dataset.partner || '';
         });
     }
 
     // -----------------------------------------------------------------------
-    // Inline AJAX editing for unresolved gear entries
-    // -----------------------------------------------------------------------
-    var CSRF_TOKEN = '{{ csrf_token() }}';
-    var UPDATE_AJAX_URL = '{{ url_for("registration.pro_gear_update_ajax", tournament_id=tournament.id) }}';
+    // One editor for both divisions. Reload after a save because one
+    // declaration can affect several rows, warnings and the conflict table.
+    const csrf = {{ csrf_token()|tojson }};
+    function attachGearEditor(tableId, prefix, url) {
+        const table = document.getElementById(tableId);
+        if (!table) return;
+        const buttons = '.btn-' + prefix + 'inline-';
+        const column = '.' + prefix;
+        const inputSelector = column + 'partner-input';
+        table.addEventListener('keydown', function (event) {
+            if (!event.target.matches(inputSelector)) return;
+            if (event.key !== 'Enter' && event.key !== 'Escape') return;
+            event.preventDefault();
+            const action = event.key === 'Enter' ? 'save' : 'cancel';
+            event.target.closest('tr').querySelector(buttons + action).click();
+        });
 
-    // SECURITY FIX (CSO #1): escape server-supplied strings before innerHTML
-    function escapeHtml(s) {
-        if (s === null || s === undefined) return '';
-        return String(s)
-            .replace(/&/g, '&amp;')
-            .replace(/</g, '&lt;')
-            .replace(/>/g, '&gt;')
-            .replace(/"/g, '&quot;')
-            .replace(/'/g, '&#39;');
+        table.addEventListener('click', async function (event) {
+            const button = event.target.closest('button');
+            if (!button) return;
+            const row = button.closest('tr');
+            if (!row) return;
+            const input = row.querySelector(inputSelector);
+            if (!input) return;
+            const editing = button.matches(buttons + 'edit');
+            if (editing || button.matches(buttons + 'cancel')) {
+                row.querySelector(column + 'partner-display').classList.toggle('d-none', editing);
+                row.querySelector(column + 'partner-edit').classList.toggle('d-none', !editing);
+                row.querySelector(column + 'view-mode').classList.toggle('d-none', editing);
+                row.querySelector(column + 'edit-mode').classList.toggle('d-none', !editing);
+                if (editing) input.focus();
+                else input.value = input.defaultValue;
+                return;
+            }
+            if (!button.matches(buttons + 'save')) return;
+            const body = new FormData();
+            body.append('csrf_token', csrf);
+            body.append('competitor_id', row.dataset.compId);
+            body.append('event_key', row.dataset.eventKey);
+            body.append('original_partner', input.defaultValue);
+            body.append('partner_name', input.value.trim());
+            button.disabled = true;
+            button.textContent = 'Saving…';
+            try {
+                const response = await fetch(url, {method: 'POST', body: body});
+                const data = await response.json();
+                if (!response.ok || !data.ok) throw new Error(data.error || 'Entry was not saved.');
+                window.location.reload();
+            } catch (error) {
+                const box = document.createElement('div');
+                box.className = 'alert alert-danger position-fixed bottom-0 end-0 m-3 shadow';
+                box.setAttribute('role', 'alert');
+                box.style.zIndex = '9999';
+                box.textContent = error.message;
+                document.body.appendChild(box);
+                setTimeout(() => box.remove(), 6000);
+                button.disabled = false;
+                button.textContent = 'Save';
+            }
+        });
     }
-
-    // showInlineFlash accepts either a plain text message (default, safest)
-    // or an already-escaped HTML fragment when isHtml=true. Callers passing
-    // user-controlled data MUST escape before setting isHtml=true.
-    function showInlineFlash(type, msg, isHtml) {
-        var div = document.createElement('div');
-        div.className = 'alert alert-' + type + ' alert-dismissible fade show position-fixed bottom-0 end-0 m-3 shadow';
-        div.style.zIndex = '9999';
-        div.style.maxWidth = '380px';
-        // SECURITY FIX (CSO #1): default to escaping to prevent stored XSS
-        var safeMsg = isHtml ? msg : escapeHtml(msg);
-        div.innerHTML = safeMsg + '<button type="button" class="btn-close" data-bs-dismiss="alert"></button>';
-        document.body.appendChild(div);
-        setTimeout(function () { if (div.parentNode) div.remove(); }, 4500);
-    }
-
-    document.addEventListener('click', function (e) {
-        // Quick Edit: switch row to edit mode
-        if (e.target.classList.contains('btn-inline-edit')) {
-            var row = e.target.closest('tr');
-            row.querySelector('.partner-display').classList.add('d-none');
-            row.querySelector('.partner-edit').classList.remove('d-none');
-            row.querySelector('.view-mode').classList.add('d-none');
-            row.querySelector('.edit-mode').classList.remove('d-none');
-            row.querySelector('.partner-input').focus();
-            return;
-        }
-
-        // Cancel: revert to display mode
-        if (e.target.classList.contains('btn-inline-cancel')) {
-            var row = e.target.closest('tr');
-            row.querySelector('.partner-display').classList.remove('d-none');
-            row.querySelector('.partner-edit').classList.add('d-none');
-            row.querySelector('.view-mode').classList.remove('d-none');
-            row.querySelector('.edit-mode').classList.add('d-none');
-            return;
-        }
-
-        // Save: AJAX POST
-        if (e.target.classList.contains('btn-inline-save')) {
-            var btn = e.target;
-            var row = btn.closest('tr');
-            var compId = row.dataset.compId;
-            var eventKey = row.dataset.eventKey;
-            var compName = row.dataset.compName || '';
-            var partnerName = row.querySelector('.partner-input').value.trim();
-
-            btn.disabled = true;
-            btn.textContent = 'Saving\u2026';
-
-            var fd = new FormData();
-            fd.append('csrf_token', CSRF_TOKEN);
-            fd.append('competitor_id', compId);
-            fd.append('event_key', eventKey);
-            fd.append('partner_name', partnerName);
-
-            fetch(UPDATE_AJAX_URL, { method: 'POST', body: fd })
-                .then(function (r) { return r.json(); })
-                .then(function (data) {
-                    if (data.ok) {
-                        row.remove();
-                        var tbody = document.querySelector('#unresolvedGearTable tbody');
-                        if (tbody && tbody.querySelectorAll('tr').length === 0) {
-                            tbody.innerHTML = '<tr><td colspan="5" class="text-muted text-center py-3">All entries resolved.</td></tr>';
-                        }
-                        // SECURITY FIX (CSO #1): escape server-supplied compName before innerHTML
-                        showInlineFlash('success', 'Gear entry updated for <strong>' + escapeHtml(compName) + '</strong>. Reload to see updated pairs.', true);
-                    } else {
-                        showInlineFlash('danger', 'Error: ' + (data.error || 'Unknown error'));
-                        btn.disabled = false;
-                        btn.textContent = 'Save';
-                    }
-                })
-                .catch(function (err) {
-                    showInlineFlash('danger', 'Network error: ' + err.message);
-                    btn.disabled = false;
-                    btn.textContent = 'Save';
-                });
-        }
-    });
-
-    // Allow Enter key in the partner input to trigger save
-    document.addEventListener('keydown', function (e) {
-        if (e.key === 'Enter' && e.target.classList.contains('partner-input')) {
-            e.preventDefault();
-            var saveBtn = e.target.closest('tr').querySelector('.btn-inline-save');
-            if (saveBtn) saveBtn.click();
-        }
-        if (e.key === 'Escape' && e.target.classList.contains('partner-input')) {
-            var cancelBtn = e.target.closest('tr').querySelector('.btn-inline-cancel');
-            if (cancelBtn) cancelBtn.click();
-        }
-        // College inline editing keyboard shortcuts
-        if (e.key === 'Enter' && e.target.classList.contains('college-partner-input')) {
-            e.preventDefault();
-            var saveBtn = e.target.closest('tr').querySelector('.btn-college-inline-save');
-            if (saveBtn) saveBtn.click();
-        }
-        if (e.key === 'Escape' && e.target.classList.contains('college-partner-input')) {
-            var cancelBtn = e.target.closest('tr').querySelector('.btn-college-inline-cancel');
-            if (cancelBtn) cancelBtn.click();
-        }
-    });
-
-    // -----------------------------------------------------------------------
-    // Inline AJAX editing for college gear entries
-    // -----------------------------------------------------------------------
-    var COLLEGE_UPDATE_AJAX_URL = '{{ url_for("registration.college_gear_update_ajax", tournament_id=tournament.id) }}';
-
-    document.addEventListener('click', function (e) {
-        // College Quick Edit: switch row to edit mode
-        if (e.target.classList.contains('btn-college-inline-edit')) {
-            var row = e.target.closest('tr');
-            row.querySelector('.college-partner-display').classList.add('d-none');
-            row.querySelector('.college-partner-edit').classList.remove('d-none');
-            row.querySelector('.college-view-mode').classList.add('d-none');
-            row.querySelector('.college-edit-mode').classList.remove('d-none');
-            row.querySelector('.college-partner-input').focus();
-            return;
-        }
-
-        // College Cancel: revert to display mode
-        if (e.target.classList.contains('btn-college-inline-cancel')) {
-            var row = e.target.closest('tr');
-            row.querySelector('.college-partner-display').classList.remove('d-none');
-            row.querySelector('.college-partner-edit').classList.add('d-none');
-            row.querySelector('.college-view-mode').classList.remove('d-none');
-            row.querySelector('.college-edit-mode').classList.add('d-none');
-            return;
-        }
-
-        // College Save: AJAX POST
-        if (e.target.classList.contains('btn-college-inline-save')) {
-            var btn = e.target;
-            var row = btn.closest('tr');
-            var compId = row.dataset.compId;
-            var eventKey = row.dataset.eventKey;
-            var compName = row.dataset.compName || '';
-            var partnerName = row.querySelector('.college-partner-input').value.trim();
-
-            btn.disabled = true;
-            btn.textContent = 'Saving\u2026';
-
-            var fd = new FormData();
-            fd.append('csrf_token', CSRF_TOKEN);
-            fd.append('competitor_id', compId);
-            fd.append('event_key', eventKey);
-            fd.append('partner_name', partnerName);
-
-            fetch(COLLEGE_UPDATE_AJAX_URL, { method: 'POST', body: fd })
-                .then(function (r) { return r.json(); })
-                .then(function (data) {
-                    if (data.ok) {
-                        row.querySelector('.college-partner-display').textContent = data.partner || partnerName;
-                        row.querySelector('.college-partner-display').classList.remove('d-none');
-                        row.querySelector('.college-partner-edit').classList.add('d-none');
-                        row.querySelector('.college-view-mode').classList.remove('d-none');
-                        row.querySelector('.college-edit-mode').classList.add('d-none');
-                        showInlineFlash('success', 'College gear entry updated for <strong>' + compName + '</strong>.');
-                    } else {
-                        showInlineFlash('danger', 'Error: ' + (data.error || 'Unknown error'));
-                        btn.disabled = false;
-                        btn.textContent = 'Save';
-                    }
-                })
-                .catch(function (err) {
-                    showInlineFlash('danger', 'Network error: ' + err.message);
-                    btn.disabled = false;
-                    btn.textContent = 'Save';
-                });
-        }
-    });
+    attachGearEditor('unresolvedGearTable', '',
+        {{ url_for('registration.pro_gear_update_ajax', tournament_id=tournament.id)|tojson }});
+    attachGearEditor('collegeGearTableBody', 'college-',
+        {{ url_for('registration.college_gear_update_ajax', tournament_id=tournament.id)|tojson }});
 }());
 </script>
 {% endblock %}

@@ -218,40 +218,43 @@ class CollegeCompetitor(db.Model):
         if self.team:
             self.team.recalculate_points()
 
+    def count_closed_events(self, events):
+        """Count distinct entries using the tournament's actual open/closed choices.
+
+        Imports use bare names. A judge can also save qualified names, IDs
+        or text IDs. Resolve the competitor's own division when both genders
+        use the same name, and count aliases of one event only once.
+        """
+        def key(value):
+            return ''.join(ch for ch in str(value).casefold() if ch.isalnum())
+
+        lookup = {}
+        for event in events:
+            if event.event_type != 'college' or event.tournament_id != self.tournament_id:
+                continue
+            lookup[str(event.id)] = event
+            name = key(event.name)
+            if name not in lookup or event.gender == self.gender:
+                lookup[name] = event
+            display = key(event.display_name)
+            if display != name:
+                lookup[display] = event
+
+        selected = {
+            event.id for entry in self.get_events_entered()
+            if (event := lookup.get(key(entry))) is not None and not event.is_open
+        }
+        return len(selected)
+
     @property
     def closed_event_count(self):
-        """Return count of CLOSED events entered (max 6 allowed).
-
-        events_entered stores event NAMES on college competitors in real
-        data, but test fixtures and legacy rows may carry integer IDs.
-        We build BOTH an ID set and a name set of CLOSED college events
-        and match either form — mirrors the dual-lookup pattern in
-        `services/woodboss.py::_count_competitors`. Prior code built only
-        an ID set and compared against names, silently returning 0 for
-        every real competitor — so the 6-CLOSED-events enforcement was
-        never running.
-        """
+        """Count the configured closed college events once each."""
         from models.event import Event
-        closed_events = Event.query.filter_by(
-            tournament_id=self.tournament_id,
-            event_type='college',
-            is_open=False,
+
+        events = Event.query.filter_by(
+            tournament_id=self.tournament_id, event_type='college',
         ).all()
-        closed_ids = {e.id for e in closed_events}
-        closed_names = {e.name.strip().lower() for e in closed_events}
-        count = 0
-        for entry in self.get_events_entered():
-            if isinstance(entry, int) and entry in closed_ids:
-                count += 1
-                continue
-            entry_str = str(entry).strip()
-            # Pure-digit strings may be IDs stored as strings.
-            if entry_str.isdigit() and int(entry_str) in closed_ids:
-                count += 1
-                continue
-            if entry_str.lower() in closed_names:
-                count += 1
-        return count
+        return self.count_closed_events(events)
 
     @property
     def has_portal_pin(self) -> bool:

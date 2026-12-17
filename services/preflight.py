@@ -10,14 +10,17 @@ click-path fix rather than as advisory warnings.
 from __future__ import annotations
 
 import json
+from collections import Counter
 
-from config import DAY_SPLIT_EVENT_NAMES
+from config import DAY_SPLIT_EVENT_NAMES, MAX_CLOSED_EVENTS_PER_ATHLETE
 from models import Event, EventResult, Flight, Heat, Tournament
 from models.competitor import CollegeCompetitor, ProCompetitor
 from services.gear_sharing import (
+    active_loan_keys,
     event_matches_gear_key,
     gear_partner_names,
     is_using_value,
+    needs_gear_review,
     normalize_person_name,
     strip_using_prefix,
 )
@@ -25,12 +28,14 @@ from services.mark_assignment import is_mark_assignment_eligible
 
 # Input defects must be repaired before heat generation mutates the schedule.
 PRE_GENERATION_BLOCKING_CODES = frozenset({
+    'college_closed_event_limit',
     'missing_partner_name',
     'unresolved_partner_name',
     'self_reference_partner',
     'non_reciprocal_partnership',
     'invalid_partner_gender',
     'gear_details_not_parsed',
+    'gear_missing_details',
     'gear_unmapped_event_keys',
     'gear_unknown_partner_names',
     'gear_self_reference',
@@ -42,6 +47,8 @@ PRE_GENERATION_BLOCKING_CODES = frozenset({
 
 # These invariants can only be evaluated against the generated show layout.
 POST_GENERATION_BLOCKING_CODES = frozenset({
+    'invalid_heat_layout',
+    'invalid_event_sequence',
     'invalid_flight_position',
     'duplicate_flight_position',
     'duplicate_flight_number',
@@ -539,14 +546,25 @@ def build_preflight_report(tournament: Tournament, saturday_college_event_ids: l
     all_events = tournament.events.all()
     pro_events = [e for e in all_events if e.event_type == 'pro']
     college_events = [e for e in all_events if e.event_type == 'college']
-    pro_names = {
-        normalize_person_name(c.name)
-        for c in ProCompetitor.query.filter_by(tournament_id=tournament.id, status='active').all()
-    }
-    college_names = {
-        normalize_person_name(c.name)
-        for c in CollegeCompetitor.query.filter_by(tournament_id=tournament.id, status='active').all()
-    }
+    active_pros = ProCompetitor.query.filter_by(tournament_id=tournament.id, status='active').all()
+    active_college = CollegeCompetitor.query.filter_by(tournament_id=tournament.id, status='active').all()
+    over_limit = [
+        (c, count) for c in active_college
+        if (count := c.count_closed_events(college_events)) > MAX_CLOSED_EVENTS_PER_ATHLETE
+    ]
+    if over_limit:
+        people = ', '.join(f'{c.display_name} ({count})' for c, count in over_limit[:5])
+        issues.append({
+            'code': 'college_closed_event_limit', 'severity': 'high',
+            'title': 'College closed-event limit exceeded',
+            'detail': (
+                f'{len(over_limit)} athlete(s) exceed the limit of {MAX_CLOSED_EVENTS_PER_ATHLETE} '
+                f'closed events. Review registration for {people}.'
+            ),
+            'competitor_ids': [c.id for c, _ in over_limit], 'autofix': False,
+        })
+    pro_names = Counter(normalize_person_name(c.name) for c in active_pros)
+    college_names = Counter(normalize_person_name(c.name) for c in active_college)
 
     unknown_partner_rows = 0
     unresolved_event_key_rows = 0
@@ -562,13 +580,14 @@ def build_preflight_report(tournament: Tournament, saturday_college_event_ids: l
 
     def _scan_rows(rows, relevant_events, known_names):
         nonlocal unknown_partner_rows, unresolved_event_key_rows, unresolved_details_rows, self_reference_rows, non_enrolled_gear_rows
+        protected = None
         for competitor in rows:
             gear = competitor.get_gear_sharing() if hasattr(competitor, 'get_gear_sharing') else {}
             if not isinstance(gear, dict):
                 continue
 
             details = str(getattr(competitor, 'gear_sharing_details', '') or '').strip()
-            if details and not gear:
+            if details and not gear and not needs_gear_review(details):
                 unresolved_details_rows += 1
                 if competitor.name not in unresolved_details_names:
                     unresolved_details_names.append(competitor.name)
@@ -591,7 +610,9 @@ def build_preflight_report(tournament: Tournament, saturday_college_event_ids: l
                         str(e.id) in entered_vals or e.name in entered_vals or e.display_name in entered_vals
                         for e in key_events
                     )
-                    if not enrolled_in_key_event:
+                    if not enrolled_in_key_event and protected is None:
+                        protected = active_loan_keys(rows, relevant_events)
+                    if not enrolled_in_key_event and (competitor.id, key) not in protected:
                         non_enrolled_gear_rows += 1
                         if competitor.name not in non_enrolled_gear_names:
                             non_enrolled_gear_names.append(competitor.name)
@@ -607,7 +628,11 @@ def build_preflight_report(tournament: Tournament, saturday_college_event_ids: l
                     if competitor.name not in unknown_partner_names:
                         unknown_partner_names.append(competitor.name)
                     continue
-                if partner_text.startswith('group:'):
+                if partner_text.casefold().startswith('group:'):
+                    if not partner_text[6:].strip():
+                        unknown_partner_rows += 1
+                        if competitor.name not in unknown_partner_names:
+                            unknown_partner_names.append(competitor.name)
                     continue
                 for partner_name in partner_names:
                     partner_norm = normalize_person_name(partner_name)
@@ -615,19 +640,54 @@ def build_preflight_report(tournament: Tournament, saturday_college_event_ids: l
                         self_reference_rows += 1
                         if competitor.name not in self_reference_names:
                             self_reference_names.append(competitor.name)
-                    if partner_norm and partner_norm not in known_names:
+                    if not partner_norm or known_names[partner_norm] != 1:
                         unknown_partner_rows += 1
                         if competitor.name not in unknown_partner_names:
                             unknown_partner_names.append(competitor.name)
 
-    _scan_rows(ProCompetitor.query.filter_by(tournament_id=tournament.id, status='active').all(), pro_events, pro_names)
-    _scan_rows(CollegeCompetitor.query.filter_by(tournament_id=tournament.id, status='active').all(), college_events, college_names)
+    _scan_rows(active_pros, pro_events, pro_names)
+    _scan_rows(active_college, college_events, college_names)
+
+    from services.heat_integrity import saved_heat_problems
+    # Use the same snapshot for field integrity and flight diagnostics.
+    saved_heats = (
+        Heat.query.join(Event).filter(Event.tournament_id == tournament.id)
+        .order_by(Heat.event_id, Heat.run_number, Heat.heat_number).all()
+    )
+    layout = saved_heat_problems(
+        tournament, saved_heats, [(pro_events, active_pros), (college_events, active_college)]
+    )
+    if layout:
+        issues.append({
+            'severity': 'high',
+            'code': 'invalid_heat_layout',
+            'title': 'Saved heats need stand or equipment corrections',
+            'detail': ' '.join(p['detail'] for p in layout[:5]) + (
+                f' Plus {len(layout) - 5} more.' if len(layout) > 5 else ''
+            ),
+            'autofix': False,
+            'heats': layout,
+        })
 
     def _name_list(names: list[str], limit: int = 5) -> str:
         shown = names[:limit]
         suffix = f' (+{len(names) - limit} more)' if len(names) > limit else ''
         return ', '.join(shown) + suffix
 
+    pending_gear = [c for c in active_pros if needs_gear_review(c.gear_sharing_details)]
+    if pending_gear:
+        issues.append({
+            'severity': 'high',
+            'code': 'gear_missing_details',
+            'title': 'Confirm missing gear declarations',
+            'detail': (
+                f'{_name_list([c.name for c in pending_gear])} marked gear sharing '
+                'without details. Record the item and users in Gear Sharing Manager '
+                'or confirm the athlete has no further loan.'
+            ),
+            'competitor_ids': [c.id for c in pending_gear],
+            'autofix': False,
+        })
     if unresolved_details_rows:
         issues.append({
             'severity': 'medium',
@@ -656,7 +716,7 @@ def build_preflight_report(tournament: Tournament, saturday_college_event_ids: l
             'code': 'gear_unknown_partner_names',
             'title': 'Gear-sharing partner names unresolved',
             'detail': (
-                f'{unknown_partner_rows} gear-sharing entry(s) reference blank or unknown partner names'
+                f'{unknown_partner_rows} gear-sharing entry(s) reference blank, unknown or ambiguous partner names'
                 f': {_name_list(unknown_partner_names)}.'
             ),
             'autofix': False,
@@ -679,7 +739,7 @@ def build_preflight_report(tournament: Tournament, saturday_college_event_ids: l
             'title': 'Gear entries for events competitor is not enrolled in',
             'detail': (
                 f'{non_enrolled_gear_rows} gear-sharing key(s) reference events the competitor is not enrolled in'
-                f': {_name_list(non_enrolled_gear_names)}. These entries have no effect on heat placement.'
+                f': {_name_list(non_enrolled_gear_names)}. Check these entries before using Cleanup Non-Enrolled.'
             ),
             'autofix': False,
         })
@@ -715,7 +775,7 @@ def build_preflight_report(tournament: Tournament, saturday_college_event_ids: l
             'title': 'Gear-sharing and partner fields disagree',
             'detail': (
                 f'{partner_mismatch_rows} entry(s) have different names in gear_sharing vs. partners for the same event'
-                f': {_name_list(partner_mismatch_names)}. Use Auto-Populate Partners in the Gear Sharing Manager to sync.'
+                f': {_name_list(partner_mismatch_names)}. Confirm the team in the partner queue and correct the gear entry.'
             ),
             'autofix': False,
         })
@@ -781,12 +841,7 @@ def build_preflight_report(tournament: Tournament, saturday_college_event_ids: l
     flight_order_by_id = {
         flight.id: order for order, flight in enumerate(flights)
     }
-    ordered_heats = (
-        Heat.query
-        .filter(Heat.flight_id.in_(flight_ids))
-        .all()
-        if flight_ids else []
-    )
+    ordered_heats = [heat for heat in saved_heats if heat.flight_id in flight_order_by_id]
     ordered_heats.sort(key=lambda heat: (
         flight_order_by_id[heat.flight_id],
         heat.flight_position is None,
@@ -798,9 +853,91 @@ def build_preflight_report(tournament: Tournament, saturday_college_event_ids: l
         _CONFLICTING_STANDS,
         _STAND_CONFLICT_GAP,
         FlightRebuildSafetyError,
+        competitor_intervals,
+        event_sequence_violations,
         find_stand_conflicts,
         validate_chokerman_closer_invariant,
     )
+
+    # Check the entire Saturday order. A short gap remains advisory.
+    people = {
+        (division, person.id): person
+        for division, roster in [('college', active_college), ('pro', active_pros)]
+        for person in roster
+    }
+
+    def describe_start(heat):
+        run = f', run {heat.run_number}' if heat.event.requires_dual_runs else ''
+        return (
+            f'Flight {flight_number_by_id[heat.flight_id]}, slot {heat.flight_position} · '
+            f'{heat.event.display_name}{run}, heat {heat.heat_number}'
+        )
+
+    # Read the saved order as well as any immediately generated warning.
+    # A hand edit or a rebuild in another process can change dummy demand.
+    left_ids = {c.id for c in active_pros if getattr(c, 'is_left_handed_springboard', False)}
+    last_dummy = None
+    for index, heat in enumerate(ordered_heats):
+        if (heat.event.event_type != 'pro' or heat.event.stand_type != 'springboard'
+                or not left_ids.intersection(heat.get_competitors())):
+            continue
+        if last_dummy is not None:
+            previous, earlier = last_dummy
+            if heat.flight_id == earlier.flight_id or index == previous + 1:
+                issues.append({
+                    'severity': 'medium', 'code': 'left_dummy_turnaround',
+                    'title': 'Check stand 4 between left-handed Springboard heats',
+                    'detail': (
+                        f'{describe_start(earlier)} and {describe_start(heat)} both need the '
+                        'left-handed dummy. Confirm reset time with the field crew.'
+                    ),
+                    'heat_ids': [earlier.id, heat.id], 'autofix': False,
+                })
+        last_dummy = (index, heat)
+
+    consecutive, short = [], []
+    for assignment, first, second, minimum in competitor_intervals(ordered_heats):
+        gap = second - first
+        if gap >= minimum:
+            continue
+        before, after = ordered_heats[first], ordered_heats[second]
+        person = people.get((assignment.competitor_type, assignment.competitor_id))
+        rows = consecutive if gap == 1 else short
+        rows.append({
+            'competitor_type': assignment.competitor_type,
+            'competitor_id': assignment.competitor_id,
+            'name': person.display_name if person else f'#{assignment.competitor_id}',
+            'heat_ids': [before.id, after.id],
+            'first': describe_start(before), 'second': describe_start(after),
+            'gap': gap, 'minimum': minimum,
+        })
+    for starts, code, severity, title in [
+        (consecutive, 'consecutive_starts', 'medium', 'Review back-to-back athlete starts'),
+        (short, 'short_rest', 'low', 'Review other short rest gaps'),
+    ]:
+        if starts:
+            issues.append({
+                'severity': severity, 'code': code, 'title': title,
+                'detail': (
+                    f'{len(starts)} start(s) below the rest target. '
+                    'Check actual recovery time with the crew before printing.'
+                ),
+                'starts': starts, 'autofix': False,
+            })
+
+    sequence_issues = event_sequence_violations(ordered_heats)
+    if sequence_issues:
+        first = sequence_issues[0]
+        issues.append({
+            'severity': 'high', 'code': 'invalid_event_sequence',
+            'title': 'Saturday heats are out of order',
+            'detail': (
+                f"{first['event']} run {first['run_number']}, heat {first['heat_number']} "
+                f"follows run {first['previous_run_number']}, heat {first['previous_heat_number']}. "
+                "Rebuild the flights in run and heat order."
+            ),
+            'violations': sequence_issues, 'autofix': False,
+        })
 
     # 3) Saturday spillover integration
     # Match integrate_college_spillover_into_flights(): explicit selections are

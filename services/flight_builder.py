@@ -10,9 +10,10 @@ import json
 import logging
 import math
 import threading
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import contextmanager
 from functools import wraps
+from typing import NamedTuple
 
 from config import DAY_SPLIT_EVENT_NAMES
 from database import db
@@ -21,7 +22,7 @@ from models import Event, Flight, Heat, HeatAssignment, Tournament
 logger = logging.getLogger(__name__)
 
 
-# Global fallback spacing (used for unknown stand types and college heats)
+# Global fallback spacing for stand types without a specific tier.
 MIN_HEAT_SPACING = 4
 TARGET_HEAT_SPACING = 5
 
@@ -107,7 +108,7 @@ def get_last_lh_flight_warnings(tournament_id: int) -> list[dict]:
     """
     return list(_last_lh_flight_warnings.get(int(tournament_id), []))
 
-# How many independent greedy passes to run; best result is kept.
+# Ordinary passes before retrying unresolved field, recovery and dummy conflicts.
 N_OPTIMIZATION_PASSES = 5
 
 # Per-stand-type spacing tiers: (min_spacing, target_spacing).
@@ -129,16 +130,11 @@ _CONFLICTING_STANDS: dict[str, set[str]] = {
     # Cookie Stack and Standing Block share 5 physical stands. Original entry.
     'standing_block': {'cookie_stack'},
     'cookie_stack': {'standing_block'},
-    # Stock Saw uses saw stands 7-8 (DOMAIN_CONTRACT, both pro and college).
-    # Hand saw events (Single Buck, Double Buck, Jack & Jill) use the same
-    # physical 8-stand set in two groups of 4 — group [5-8] overlaps with
-    # the stock-saw stands. Back-to-back scheduling forces a changeover
-    # with no break for the crowd. Same physical-clash class as
-    # Cookie/Standing. Hot Saw kept as a defensive entry — historic
-    # adjacency penalty preserved.
+    # Stock Saw uses stands 1–2 in both divisions. Hot Saw and the first
+    # hand-saw block both use stands 1–4. Leave room to change equipment.
     'stock_saw': {'saw_hand', 'hot_saw'},
-    'saw_hand': {'stock_saw'},
-    'hot_saw': {'stock_saw'},
+    'saw_hand': {'stock_saw', 'hot_saw'},
+    'hot_saw': {'stock_saw', 'saw_hand'},
     # Obstacle Pole uses Pole 1 + Pole 2; Speed Climb uses Pole 2 + Pole 4.
     # Shared Pole 2 means simultaneous use is impossible. Speed Climb is a
     # day-split run-2 spillover so the collision is rare on Saturday but
@@ -295,12 +291,9 @@ def build_pro_flights(tournament: Tournament, num_flights: int = None, commit: b
     """
     Build flights for pro competition with event variety and competitor spacing.
 
-    Flights mix heats from different events to keep crowd engaged while
-    ensuring competitors have adequate rest between their events.
-
-    Springboard heats naturally open each flight via a large scoring bonus.
-    Hot Saw heats receive a bonus when placed as the flight closer.
-    The greedy algorithm runs N_OPTIMIZATION_PASSES times and keeps the best result.
+    Compare orders in both directions, then check recovery in show order.
+    Springboard openers and Hot Saw closers earn a bonus. Athlete recovery
+    and equipment reset targets may still require a judge's review.
 
     Args:
         tournament: Tournament to build flights for
@@ -364,7 +357,7 @@ def build_pro_flights(tournament: Tournament, num_flights: int = None, commit: b
         Heat.query.filter(Heat.flight_id.in_(existing_flight_ids)).update(
             {'flight_id': None, 'flight_position': None}, synchronize_session=False
         )
-    Flight.query.filter_by(tournament_id=tournament.id).delete(synchronize_session=False)
+    Flight.query.filter_by(tournament_id=tournament.id).delete(synchronize_session='fetch')
 
     # Get all pro event heats
     pro_events = tournament.events.filter_by(event_type='pro').all()
@@ -454,26 +447,13 @@ def build_pro_flights(tournament: Tournament, num_flights: int = None, commit: b
     if not all_heats and not partnered_axe_heats:
         return 0
 
-    # Derive heats_per_flight from caller-supplied num_flights, or fall back to default of 8.
-    # A flight is a grouping of heats from different events for crowd variety, so enforce a
-    # minimum of 2 heats per flight — otherwise "flights" are just heats in a wrapper.
+    # Plan exact boundaries once. Ceiling-based slices can create a final
+    # empty flight (nine heats in four flights used to yield 3, 3, 3, 0).
     total_non_axe = len(all_heats)
-    MIN_HEATS_PER_FLIGHT = 2
-    if num_flights and num_flights > 0 and total_non_axe > 0:
-        target_flights = int(num_flights)
-        heats_per_flight = math.ceil(total_non_axe / target_flights)
-        if heats_per_flight < MIN_HEATS_PER_FLIGHT and total_non_axe >= MIN_HEATS_PER_FLIGHT:
-            heats_per_flight = MIN_HEATS_PER_FLIGHT
-            clamped = math.ceil(total_non_axe / heats_per_flight)
-            logger.warning(
-                'flight_builder: requested %d flights for %d heats would give <%d per flight; '
-                'clamped to %d flights (%d heats each)',
-                num_flights, total_non_axe, MIN_HEATS_PER_FLIGHT, clamped, heats_per_flight,
-            )
-            target_flights = clamped
-    else:
-        heats_per_flight = DEFAULT_HEATS_PER_FLIGHT
-        target_flights = math.ceil(total_non_axe / heats_per_flight) if total_non_axe else 0
+    flight_sizes = _flight_sizes(total_non_axe, num_flights)
+    if not flight_sizes and partnered_axe_heats:
+        flight_sizes = [0]  # Finals are inserted after the normal heats.
+    heats_per_flight = max(flight_sizes, default=DEFAULT_HEATS_PER_FLIGHT)
 
     # Pre-compute gear-sharing conflict pairs for adjacency penalty.
     gear_conflict_pairs: dict[int, set[int]] = {}
@@ -485,13 +465,25 @@ def build_pro_flights(tournament: Tournament, num_flights: int = None, commit: b
 
     # Build optimized heat order using multi-pass greedy algorithm.
     # Springboard opener and Hot Saw closer bonuses are baked into the scoring.
-    ordered_heats = _optimize_heat_order(all_heats, heats_per_flight, N_OPTIMIZATION_PASSES,
-                                         gear_conflict_pairs=gear_conflict_pairs)
+    ordered_heats = _optimize_heat_order(
+        all_heats, heats_per_flight, N_OPTIMIZATION_PASSES,
+        gear_conflict_pairs=gear_conflict_pairs, flight_sizes=flight_sizes,
+    )
+    # College Speed Climb Run 2 arrives after the pro plan. If that plan
+    # leaves no gap for Pole 2, try a second plan with the pole clear at
+    # the end. Do not trade it for new conflicts elsewhere in the show.
+    if not _has_climb_slot(ordered_heats) and Heat.query.join(Event).filter(
+        Event.tournament_id == tournament.id, Event.event_type == 'college',
+        Event.name == 'Speed Climb', Heat.run_number == 2, Heat.status == 'pending',
+    ).first() is not None:
+        alternative = _optimize_heat_order(
+            all_heats, heats_per_flight, N_OPTIMIZATION_PASSES,
+            gear_conflict_pairs=gear_conflict_pairs, flight_sizes=flight_sizes,
+            reserve_climb=True,
+        )
+        if _has_climb_slot(alternative) and not find_stand_conflicts([hd['heat'] for hd in alternative]):
+            ordered_heats = alternative
     total_heats = len(ordered_heats)
-
-    # Partnered axe requires one heat per flight, so ensure enough flights.
-    if target_flights == 0 and partnered_axe_heats:
-        target_flights = 1
 
     # Create flights and assign non-axe heats
     flights_created = 0
@@ -499,7 +491,7 @@ def build_pro_flights(tournament: Tournament, num_flights: int = None, commit: b
     created_flights: list[Flight] = []
     lh_count_per_flight: dict[int, int] = {}  # flight_number -> LH heat count
 
-    for flight_num in range(1, target_flights + 1):
+    for flight_num, flight_size in enumerate(flight_sizes, start=1):
         flight = Flight(
             tournament_id=tournament.id,
             flight_number=flight_num
@@ -509,7 +501,7 @@ def build_pro_flights(tournament: Tournament, num_flights: int = None, commit: b
         created_flights.append(flight)
 
         heats_in_flight = 0
-        while heats_in_flight < heats_per_flight and heat_index < total_heats:
+        while heats_in_flight < flight_size and heat_index < total_heats:
             heat_data = ordered_heats[heat_index]
             heat_data['heat'].flight_id = flight.id
             heat_data['heat'].flight_position = heats_in_flight + 1
@@ -653,8 +645,7 @@ def _insert_partnered_axe_heats(flights: list[Flight], axe_heats: list[Heat]) ->
     Assign partnered axe heats across flights in deterministic order.
 
     Heats are sorted by heat_number (which reflects prelim ranking) and
-    distributed one-per-flight in flight_number order. This is deterministic
-    and reproducible — no random shuffle.
+    distributed in flight order, one per flight when enough flights exist.
     """
     if not flights or not axe_heats:
         return
@@ -662,10 +653,14 @@ def _insert_partnered_axe_heats(flights: list[Flight], axe_heats: list[Heat]) ->
     sorted_flights = sorted(flights, key=lambda f: f.flight_number)
     sorted_heats = sorted(axe_heats, key=lambda h: h.heat_number)
 
-    for idx, heat in enumerate(sorted_heats):
-        flight = sorted_flights[idx % len(sorted_flights)]
-        heat.flight_id = flight.id
-        heat.flight_position = _next_flight_position(flight.id)
+    # Keep the finals in order even when there are fewer flights than pairs.
+    per_flight, extra = divmod(len(sorted_heats), len(sorted_flights))
+    remaining = iter(sorted_heats)
+    for index, flight in enumerate(sorted_flights):
+        for _ in range(per_flight + (index < extra)):
+            heat = next(remaining)
+            heat.flight_id = flight.id
+            heat.flight_position = _next_flight_position(flight.id)
 
 
 def _next_flight_position(flight_id: int) -> int:
@@ -676,14 +671,90 @@ def _next_flight_position(flight_id: int) -> int:
     return int(max_pos or 0) + 1
 
 
+class _FlightSlot(NamedTuple):
+    block: int
+    opener: bool
+    closer: bool
+
+
+def _flight_sizes(total: int, requested: int | None) -> list[int]:
+    """Balance a selected count, keeping the default eight-heat slices."""
+    if not total:
+        return []
+    if not requested or requested < 1:
+        full, extra = divmod(total, DEFAULT_HEATS_PER_FLIGHT)
+        return [DEFAULT_HEATS_PER_FLIGHT] * full + ([extra] if extra else [])
+    count = min(int(requested), (total + 1) // 2)
+    size, larger = divmod(total, count)
+    return [size + (i < larger) for i in range(count)]
+
+
+def _stand_blocked(stand_type: str | None, last: dict | None, position: int) -> bool:
+    return bool(last) and any(
+        conflict in last and position - last[conflict] < _STAND_CONFLICT_GAP
+        for conflict in _CONFLICTING_STANDS.get(stand_type, ())
+    )
+
+
+def _has_climb_slot(ordered):
+    """Is there an insertion point with enough clearance on both sides?"""
+    clearance = _STAND_CONFLICT_GAP - 1
+    poles = [
+        i for i, hd in enumerate(ordered)
+        if getattr(hd['event'], 'stand_type', None) == 'obstacle_pole'
+    ]
+    return (
+        not poles or poles[0] >= clearance or len(ordered) - 1 - poles[-1] >= clearance
+        or any(b-a-1 >= 2*clearance for a, b in zip(poles, poles[1:]))
+    )
+
+
+def _shared_fields(kinds):
+    """Physical fields where every setup conflicts with every other setup."""
+    return {
+        frozenset({kind, *others} & kinds)
+        for kind, others in _CONFLICTING_STANDS.items()
+        if kind in kinds and others.intersection(kinds)
+        and all(others - {other} <= _CONFLICTING_STANDS[other] for other in others)
+    }
+
+
+def _remaining_reset_shortfall(fields, counts, last, position, choice, remaining):
+    """Lower bound on the extra slots needed if this heat runs next.
+
+    A change of setup on the same field needs seven intervening heats
+    when the minimum position gap is eight. Reserve those fillers before
+    the end of the show, while there are still other events to place.
+    """
+    shortage = 0
+    for field in fields:
+        active = [kind for kind in field if counts[kind] > (kind == choice)]
+        if not active:
+            continue
+        required = sum(counts[k] for k in field) - (choice in field)
+        required += (len(active) - 1) * (_STAND_CONFLICT_GAP - 1)
+        # The first remaining setup can continue immediately if it is still
+        # active. Otherwise the remaining changeover must also fit.
+        previous = max(
+            (position if kind == choice else last.get(kind, -_STAND_CONFLICT_GAP))
+            for kind in field if kind not in active
+        ) if len(active) < len(field) else -_STAND_CONFLICT_GAP
+        required += max(0, previous + _STAND_CONFLICT_GAP - (position + 1))
+        shortage += max(0, required - remaining)
+    return shortage
+
+
 def _optimize_heat_order(all_heats: list, heats_per_flight: int = 8,
                          n_passes: int = N_OPTIMIZATION_PASSES,
-                         gear_conflict_pairs: dict[int, set[int]] | None = None) -> list:
+                         gear_conflict_pairs: dict[int, set[int]] | None = None,
+                         flight_sizes: list[int] | None = None,
+                         reserve_climb: bool = False) -> list:
     """
     Optimize heat order using a multi-pass greedy algorithm.
 
-    Runs the greedy n_passes times, each time rotating the initial event order to
-    explore different orderings. Keeps the run with the highest quality score.
+    Build from both ends so the last few heats don't always compete for
+    the same slots. Recheck each plan in show order after local rest swaps.
+    Try extra passes only for outstanding setup, dummy or adjacent starts.
 
     Within each pass:
     - Only the NEXT unplaced heat from each event is eligible (sequential guarantee).
@@ -704,58 +775,219 @@ def _optimize_heat_order(all_heats: list, heats_per_flight: int = 8,
 
     from collections import defaultdict
 
-    # Build a sorted queue for each event (by heat_number then run_number).
+    # Each run finishes in heat order before the next run.
     event_queues: dict[int, list] = defaultdict(list)
     for heat_data in all_heats:
         event_queues[heat_data['heat'].event_id].append(heat_data)
     for eid in event_queues:
         event_queues[eid].sort(
-            key=lambda h: (h['heat'].heat_number, h['heat'].run_number)
+            key=lambda h: (h['heat'].run_number, h['heat'].heat_number)
         )
     event_ids = list(event_queues.keys())
 
-    # First principle: each event's heats spread evenly across flights.
-    # Cap = ceil(N_e / target_flights). Mathematically F * cap >= N_e always,
-    # so a feasible distribution exists. The algorithm still honors the
-    # sequential-heat-number guarantee because event queues are FIFO.
+    # Target ceil(event heats / flights) per flight. A shared field can
+    # prevent an even distribution. Event queues always stay in sequence.
     total_heats = len(all_heats)
-    target_flights = (
-        max(1, math.ceil(total_heats / heats_per_flight))
-        if heats_per_flight > 0 else 1
-    )
+    size = max(1, heats_per_flight)
+    if flight_sizes is None:
+        flight_sizes = [min(size, total_heats - start) for start in range(0, total_heats, size)]
+    slots = [
+        _FlightSlot(block, offset == 0, offset == count - 1)
+        for block, count in enumerate(flight_sizes) for offset in range(count)
+    ]
+    target_flights = max(1, len(flight_sizes))
     event_per_flight_cap: dict[int, int] = {
         eid: max(1, math.ceil(len(queue) / target_flights))
         for eid, queue in event_queues.items()
     }
 
-    best_ordered: list = []
-    best_score = float('-inf')
+    directions = [(event_queues, slots)]
+    ordinary = min(max(1, n_passes), len(event_ids))
+    passes = [(i, False) for i in range(ordinary)]
+    if n_passes >= N_OPTIMIZATION_PASSES and len(event_ids) > 1:
+        directions.append(({eid: queue[::-1] for eid, queue in event_queues.items()}, slots[::-1]))
+        # Only reached for a remaining conflict. First try rewarding recovery
+        # across the whole heat, then reserve longer field reset windows.
+        passes.extend((i, True) for i in range(ordinary))
+        passes.extend((i, False) for i in range(ordinary, 2 * _STAND_CONFLICT_GAP))
 
-    actual_passes = min(n_passes, max(1, len(event_ids)))
-    for pass_num in range(actual_passes):
-        # Rotate event_ids to create different greedy starting conditions.
-        rotated = event_ids[pass_num:] + event_ids[:pass_num]
-        candidate = _single_pass_optimize(
-            event_queues, rotated, heats_per_flight,
-            gear_conflict_pairs=gear_conflict_pairs,
-            event_per_flight_cap=event_per_flight_cap,
-        )
-        score = _score_ordering(
-            candidate, heats_per_flight,
-            gear_conflict_pairs=gear_conflict_pairs,
-            event_per_flight_cap=event_per_flight_cap,
-        )
-        if score > best_score:
-            best_score = score
-            best_ordered = candidate
+    starts = Counter(cid for hd in all_heats for cid in hd['competitors'])
+    compare_rest = len(directions) > 1 and any(count > 1 for count in starts.values())
+    best_ordered = []
+    best_quality = None
+    left_heats = sum(bool(item.get('contains_lh')) for item in all_heats)
+    plans = [
+        (backward, queues, layout, favor_rest)
+        for backward, (queues, layout) in enumerate(directions)
+        for favor_rest in ((False, True) if compare_rest else (False,))
+    ]
+    for attempt, (turn, favor_recovery) in enumerate(passes):
+        for backward, queues, layout, favor_rest in plans:
+            offset = (turn * len(directions) + backward) % len(event_ids)
+            rotated = event_ids[offset:] + event_ids[:offset]
+            candidate = _single_pass_optimize(
+                queues, rotated, heats_per_flight,
+                gear_conflict_pairs=gear_conflict_pairs,
+                event_per_flight_cap=event_per_flight_cap, slots=layout,
+                reset_buffer=turn, reserve_climb=reserve_climb,
+                pace_fields=turn % 2 == backward, minimize_short_gaps=favor_rest,
+                reward_recovery=favor_recovery,
+            )
+            if backward:
+                candidate.reverse()
+            candidate = _improve_rest(
+                candidate, slots, event_per_flight_cap, gear_conflict_pairs or {}, reserve_climb,
+            )
+            # Check the actual forward order, including flight breaks.
+            # The upcoming event determines the minimum recovery gap.
+            conflicts = find_stand_conflicts([hd['heat'] for hd in candidate])
+            repeats = sum(
+                len(before['competitors'] & after['competitors'])
+                for before, after in zip(candidate, candidate[1:])
+            )
+            left_positions = [i for i, hd in enumerate(candidate) if hd.get('contains_lh')]
+            left_blocks = {slots[i].block for i in left_positions}
+            missed_blocks = min(left_heats, target_flights) - len(left_blocks)
+            dummy_repeats = sum(b == a + 1 for a, b in zip(left_positions, left_positions[1:]))
+            score = _score_ordering(
+                candidate, heats_per_flight,
+                gear_conflict_pairs=gear_conflict_pairs,
+                event_per_flight_cap=event_per_flight_cap, slots=slots,
+            )
+            quality = (
+                len(conflicts), reserve_climb and not _has_climb_slot(candidate),
+                repeats, missed_blocks, dummy_repeats, -score,
+            )
+            if best_quality is None or quality < best_quality:
+                best_quality, best_ordered = quality, candidate
+        if attempt + 1 >= ordinary and not any(best_quality[:-1]):
+            break
 
     return best_ordered
+
+
+def _improve_rest(ordered, slots, caps, equipment, reserve_climb):
+    """Try nearby swaps after the greedy passes, without changing any roster.
+
+    A swap cannot cross another heat of the same event, introduce a shared
+    field conflict, or worsen a flight's event cap or left-dummy contention.
+    All affected intervals lie within one reset window of either swapped
+    position, so the work per heat is bounded even on a large show.
+    """
+    from functools import lru_cache
+
+    n = len(ordered)
+    order = list(range(n))
+    events = [item['heat'].event_id for item in ordered]
+    kinds = [getattr(item['event'], 'stand_type', None) for item in ordered]
+    starts = [item['competitors'] for item in ordered]
+    minimum = [_get_spacing(item['event'])[0] for item in ordered]
+    left = [bool(item.get('contains_lh')) for item in ordered]
+    shared = [
+        {other for cid in people for other in equipment.get(cid, ())}
+        for people in starts
+    ]
+    counts = Counter((slots[i].block, events[i]) for i in order)
+    left_counts = Counter(slots[i].block for i in order if left[i])
+    window = _STAND_CONFLICT_GAP
+
+    @lru_cache(maxsize=8192)
+    def cost(a, b, gap):
+        if kinds[b] in _CONFLICTING_STANDS.get(kinds[a], ()):
+            return None
+        repeated = len(starts[a] & starts[b])
+        # Back-to-back starts cost most. Shorter rest and immediate equipment
+        # handovers are secondary. Prefer some variety when costs are close.
+        penalty = 0
+        if gap < minimum[b]:
+            penalty += repeated * (10 + minimum[b] - gap)
+        if gap == 1:
+            penalty += repeated * 1000
+            penalty += 200 * (left[a] and left[b])
+            penalty += 5 * len(shared[a] & starts[b])
+            penalty += 2 * (kinds[a] == kinds[b])
+        return penalty
+
+    def position_cost(pos, candidate, other):
+        penalty = 0
+        for k in range(max(0, pos-window+1), min(n, pos+window)):
+            if k == pos or k == other:
+                continue
+            value = (cost(order[k], candidate, pos-k) if k < pos
+                     else cost(candidate, order[k], k-pos))
+            if value is None:
+                return None
+            penalty += value
+        # Keep the preferred show openers and closers when rest is equivalent.
+        if slots[pos].opener and kinds[candidate] == 'springboard':
+            penalty -= 3
+        if slots[pos].closer and kinds[candidate] == 'hot_saw':
+            penalty -= 2
+        return penalty
+
+    def allowed(a, b, origin, target):
+        if origin == target:
+            return True
+        eid = events[a]
+        if counts[target, eid] >= caps[eid] and counts[origin, eid] <= caps[eid]:
+            return False
+        if left[a] and not left[b] and left_counts[target] and left_counts[origin] <= 1:
+            return False
+        return True
+
+    for _ in range(3):
+        changed = False
+        for i, a in enumerate(order):
+            seen = {events[a]}
+            best, saving = None, 0
+            for j in range(i+1, min(n, i+window)):
+                b = order[j]
+                if events[b] == events[a]:
+                    break
+                if events[b] in seen:
+                    continue
+                seen.add(events[b])
+                if reserve_climb and kinds[a] == 'obstacle_pole' and j > n-window:
+                    continue
+                origin, target = slots[i].block, slots[j].block
+                if not allowed(a, b, origin, target) or not allowed(b, a, target, origin):
+                    continue
+                # A swap can reverse the spacing tier of the two swapped heats.
+                after = (position_cost(i, b, j), position_cost(j, a, i), cost(b, a, j-i))
+                if None in after:
+                    continue
+                before = (position_cost(i, a, j), position_cost(j, b, i), cost(a, b, j-i))
+                # A safe move may also repair a previously blocked choice.
+                # Prefer removing a conflict, then the lowest rest cost.
+                improvement = sum(value if value is not None else 100_000 for value in before) - sum(after)
+                if origin != target and left[a] != left[b]:
+                    source, dest = (origin, target) if left[a] else (target, origin)
+                    if left_counts[source] > 1 and not left_counts[dest]:
+                        improvement += 200  # Free a second left-dummy request in this flight.
+                if improvement > saving:
+                    saving, best = improvement, j
+            if best is not None:
+                b = order[best]
+                for item, old, new in [(a, i, best), (b, best, i)]:
+                    counts[slots[old].block, events[item]] -= 1
+                    counts[slots[new].block, events[item]] += 1
+                    left_counts[slots[old].block] -= left[item]
+                    left_counts[slots[new].block] += left[item]
+                order[i], order[best] = b, a
+                changed = True
+        if not changed:
+            break
+    return [ordered[i] for i in order]
 
 
 def _single_pass_optimize(event_queues: dict, event_id_order: list,
                            heats_per_flight: int,
                            gear_conflict_pairs: dict[int, set[int]] | None = None,
-                           event_per_flight_cap: dict[int, int] | None = None) -> list:
+                           event_per_flight_cap: dict[int, int] | None = None,
+                           slots: list[_FlightSlot] | None = None,
+                           reset_buffer: int = 0, reserve_climb: bool = False,
+                           pace_fields: bool = False, minimize_short_gaps: bool = False,
+                           reward_recovery: bool = False) -> list:
     """
     Execute a single greedy pass through the event queues.
 
@@ -763,6 +995,19 @@ def _single_pass_optimize(event_queues: dict, event_id_order: list,
     highest-scoring candidate is selected. Tie-breaking prefers the event
     with the most remaining heats (encourages balanced distribution).
     """
+    field_counts = Counter(
+        getattr(hd['event'], 'stand_type', None)
+        for queue in event_queues.values() for hd in queue
+    )
+    fields = _shared_fields(set(field_counts))
+    total = sum(field_counts.values())
+    left_blocks = set()
+
+    def required_slots(field):
+        active = [kind for kind in field if field_counts[kind]]
+        return sum(field_counts[k] for k in active) + max(0, len(active)-1) * (_STAND_CONFLICT_GAP-1)
+
+    initial_work = {field: required_slots(field) for field in fields} if pace_fields else {}
     event_ptrs: dict[int, int] = {eid: 0 for eid in event_id_order}
     ordered: list = []
     competitor_last_heat: dict[int, int] = {}
@@ -776,6 +1021,22 @@ def _single_pass_optimize(event_queues: dict, event_id_order: list,
     # greedy can penalize CROSS-event same-stand-type adjacency.
     stand_type_last_event: dict[str, tuple[int, int]] = {}
 
+    def recovery_bonus(hd, position):
+        # Count progress toward each athlete's target, capped so a long
+        # break for one person cannot outweigh the rest of a large heat.
+        _, target = _get_spacing(hd['event'])
+        return EVENT_FLIGHT_CAP_SCORE_PENALTY * sum(
+            min(target, position - competitor_last_heat.get(cid, -target))
+            for cid in hd['competitors']
+        )
+
+    def short_starts(hd, position):
+        minimum, _ = _get_spacing(hd['event'])
+        return sum(
+            cid in competitor_last_heat and position - competitor_last_heat[cid] < minimum
+            for cid in hd['competitors']
+        )
+
     while True:
         candidates = [
             (eid, event_queues[eid][event_ptrs[eid]])
@@ -786,60 +1047,82 @@ def _single_pass_optimize(event_queues: dict, event_id_order: list,
             break
 
         current_position = len(ordered)
+        slot = slots[current_position] if slots else None
+        # A valid candidate can have a negative score from variety or gear
+        # penalties. Filter stand conflicts independently of scoring so that
+        # an unavailable stand can only be used when every option conflicts.
+        compatible = [
+            (eid, hd) for eid, hd in candidates
+            if not _stand_blocked(getattr(hd['event'], 'stand_type', None),
+                                  stand_type_last_position, current_position)
+        ]
         remaining_counts = {
             eid: len(event_queues[eid]) - event_ptrs[eid]
             for eid in event_id_order
         }
 
-        # Score all candidates.
+        # Among legal choices, first avoid spending the last available
+        # changeover slots. Then avoid consecutive starts by the same person.
+        pool = compatible or candidates
+        shortfall = {
+            kind: _remaining_reset_shortfall(
+                fields, field_counts, stand_type_last_position, current_position,
+                # Later passes reserve extra slots for fields whose
+                # reset windows compete for the same filler heats.
+                kind, total - current_position - 1 - reset_buffer,
+            )
+            for kind in {getattr(hd['event'], 'stand_type', None) for _, hd in pool}
+        }
+        if reserve_climb and field_counts['obstacle_pole']:
+            # When the last legal slots approach, schedule the remaining
+            # Obstacle Pole heats before using up the available reset time.
+            needed = field_counts['obstacle_pole'] + _STAND_CONFLICT_GAP - 1
+            if needed + reset_buffer >= total - current_position:
+                for kind in shortfall:
+                    shortfall[kind] += int(kind != 'obstacle_pole')
+        # Alternate the normal scoring with a plan that spreads work on
+        # each shared field. A field running behind its share of the show
+        # gets a bonus of at most one event-cap penalty. Account for resets
+        # as well as races, so the last setup still has room to change over.
+        pace = {}
+        for field, initial in initial_work.items():
+            remaining = required_slots(field)
+            expected = initial * (total-current_position) / total
+            adjustment = max(-1, min(1, remaining-expected)) * EVENT_FLIGHT_CAP_PENALTY
+            for kind in field:
+                pace[kind] = adjustment
+        previous = ordered[-1]['competitors'] if ordered else set()
+        block = slot.block if slot else current_position // max(1, heats_per_flight)
+        dummy_used = block in left_blocks or bool(ordered and ordered[-1].get('contains_lh'))
         scored = [
             (
-                _calculate_heat_score(
+                -shortfall[getattr(hd['event'], 'stand_type', None)],
+                -len(hd['competitors'] & previous),
+                -int(bool(hd.get('contains_lh')) and dummy_used),
+                -short_starts(hd, current_position) if minimize_short_gaps else 0,
+                (recovery_bonus(hd, current_position) if reward_recovery else 0)
+                + pace.get(getattr(hd['event'], 'stand_type', None), 0)
+                + _calculate_heat_score(
                     hd['competitors'],
                     competitor_last_heat,
                     current_position,
                     hd['event'],
-                    stand_type_last_position,
+                    None,  # Physical candidates were filtered above.
                     heats_per_flight,
                     event_last_block,
                     gear_conflict_pairs=gear_conflict_pairs,
                     previous_heat_comps=ordered[-1]['competitors'] if ordered else set(),
                     event_per_flight_cap=event_per_flight_cap,
                     event_heats_in_block=event_heats_in_block,
-                    stand_type_last_event=stand_type_last_event,
+                    stand_type_last_event=stand_type_last_event, slot=slot,
                 ),
                 remaining_counts[eid],   # tie-break: more remaining = preferred
                 eid,
                 hd,
             )
-            for eid, hd in candidates
+            for eid, hd in pool
         ]
-
-        best_score, _, best_eid, best_heat_data = max(scored, key=lambda x: (x[0], x[1]))
-
-        # If every candidate is blocked by a stand conflict, re-score ignoring it.
-        if best_score < 0:
-            scored_nc = [
-                (
-                    _calculate_heat_score(
-                        hd['competitors'],
-                        competitor_last_heat,
-                        current_position,
-                        hd['event'],
-                        None,  # disable stand conflict check
-                        heats_per_flight,
-                        event_last_block,
-                        event_per_flight_cap=event_per_flight_cap,
-                        event_heats_in_block=event_heats_in_block,
-                        stand_type_last_event=stand_type_last_event,
-                    ),
-                    remaining_counts[eid],
-                    eid,
-                    hd,
-                )
-                for eid, hd in candidates
-            ]
-            _, _, best_eid, best_heat_data = max(scored_nc, key=lambda x: (x[0], x[1]))
+        *_, best_eid, best_heat_data = max(scored, key=lambda x: x[:-2])
 
         ordered.append(best_heat_data)
         event_ptrs[best_eid] += 1
@@ -848,15 +1131,17 @@ def _single_pass_optimize(event_queues: dict, event_id_order: list,
         for comp_id in best_heat_data['competitors']:
             competitor_last_heat[comp_id] = pos
         stand_type = getattr(best_heat_data['event'], 'stand_type', None)
+        field_counts[stand_type] -= 1
         if stand_type:
             stand_type_last_position[stand_type] = pos
         event_id = best_heat_data['heat'].event_id
         if stand_type and event_id is not None:
             stand_type_last_event[stand_type] = (pos, event_id)
-        current_block = pos // heats_per_flight if heats_per_flight > 0 else 0
-        event_last_block[event_id] = current_block
-        event_heats_in_block[(current_block, event_id)] = (
-            event_heats_in_block.get((current_block, event_id), 0) + 1
+        if best_heat_data.get('contains_lh'):
+            left_blocks.add(block)
+        event_last_block[event_id] = block
+        event_heats_in_block[(block, event_id)] = (
+            event_heats_in_block.get((block, event_id), 0) + 1
         )
 
     return ordered
@@ -864,7 +1149,8 @@ def _single_pass_optimize(event_queues: dict, event_id_order: list,
 
 def _score_ordering(ordered: list, heats_per_flight: int,
                     gear_conflict_pairs: dict[int, set[int]] | None = None,
-                    event_per_flight_cap: dict[int, int] | None = None) -> float:
+                    event_per_flight_cap: dict[int, int] | None = None,
+                    slots: list[_FlightSlot] | None = None) -> float:
     """
     Compute a quality score for a complete heat ordering. Higher is better.
 
@@ -878,17 +1164,26 @@ def _score_ordering(ordered: list, heats_per_flight: int,
     competitor_last: dict[int, int] = {}
     event_blocks_seen: dict[tuple, bool] = {}  # (block, event_id) -> seen
     total = 0.0
+    can_vary = len({getattr(hd['event'], 'stand_type', None) for hd in ordered}) > 1
 
     for pos, hd in enumerate(ordered):
         event = hd['event']
+        # Avoid long stretches of a single setup. Short pole races can
+        # deliberately run in bursts to keep the show moving.
+        kind = getattr(event, 'stand_type', None)
+        if (can_vary and pos and kind and kind not in {'obstacle_pole', 'speed_climb'}
+                and getattr(ordered[pos-1]['event'], 'stand_type', None) == kind):
+            total -= _SAME_STAND_TYPE_PENALTY
         min_sp, target_sp = _get_spacing(event)
-        block = pos // heats_per_flight if heats_per_flight > 0 else 0
+        block = slots[pos].block if slots else pos // max(heats_per_flight, 1)
 
         for cid in hd['competitors']:
             if cid in competitor_last:
                 spacing = pos - competitor_last[cid]
                 if spacing < min_sp:
-                    total -= (min_sp - spacing) * 50  # heavy violation penalty
+                    # Penalize each short interval and its size. One repeat
+                    # athlete can otherwise disappear in a large team bonus.
+                    total -= 200 + (min_sp - spacing) * 50
                 elif spacing >= target_sp:
                     total += 20                        # target spacing bonus
                 else:
@@ -924,7 +1219,7 @@ def _score_ordering(ordered: list, heats_per_flight: int,
         lh_per_block: dict[int, int] = {}
         for pos, hd in enumerate(ordered):
             if hd.get('contains_lh'):
-                block = pos // heats_per_flight
+                block = slots[pos].block if slots else pos // heats_per_flight
                 lh_per_block[block] = lh_per_block.get(block, 0) + 1
         for count in lh_per_block.values():
             if count > 1:
@@ -936,7 +1231,7 @@ def _score_ordering(ordered: list, heats_per_flight: int,
     if event_per_flight_cap and heats_per_flight > 0:
         event_heats_per_block: dict[tuple[int, int], int] = {}
         for pos, hd in enumerate(ordered):
-            block = pos // heats_per_flight
+            block = slots[pos].block if slots else pos // heats_per_flight
             eid = hd['heat'].event_id
             event_heats_per_block[(block, eid)] = (
                 event_heats_per_block.get((block, eid), 0) + 1
@@ -978,7 +1273,8 @@ def _calculate_heat_score(competitors: set, competitor_last_heat: dict,
                            previous_heat_comps: set | None = None,
                            event_per_flight_cap: dict[int, int] | None = None,
                            event_heats_in_block: dict | None = None,
-                           stand_type_last_event: dict[str, tuple[int, int]] | None = None) -> float:
+                           stand_type_last_event: dict[str, tuple[int, int]] | None = None,
+                           slot: _FlightSlot | None = None) -> float:
     """
     Calculate a score for placing a heat at the current position.
 
@@ -1008,11 +1304,8 @@ def _calculate_heat_score(competitors: set, competitor_last_heat: dict,
     # _CONFLICTING_STANDS is now dict[str, set[str]] so a single stand_type
     # can have multiple physical conflicts (e.g. obstacle_pole shares Pole 2
     # with speed_climb; future events may add more shared-stand pairs).
-    if stand_type and stand_type in _CONFLICTING_STANDS and stand_type_last_position is not None:
-        for conflict_type in _CONFLICTING_STANDS[stand_type]:
-            last_conflict = stand_type_last_position.get(conflict_type)
-            if last_conflict is not None and (current_position - last_conflict) < _STAND_CONFLICT_GAP:
-                return -1.0
+    if _stand_blocked(stand_type, stand_type_last_position, current_position):
+        return -1.0
 
     min_sp, target_sp = _get_spacing(event)
 
@@ -1048,23 +1341,23 @@ def _calculate_heat_score(competitors: set, competitor_last_heat: dict,
     # Springboard opener bonus (#5): strongly prefer springboard at the start of every
     # flight block so each flight opens with a springboard cut (crowd favourite).
     if stand_type == 'springboard' and heats_per_flight > 0:
-        if current_position % heats_per_flight == 0:
+        if (slot.opener if slot else current_position % heats_per_flight == 0):
             score += 500
 
     # Hot Saw closer bonus (#7): Hot Saw is a dramatic crowd-pleaser — give it a bonus
     # when it would be placed as the last heat of a flight block.
     if stand_type == 'hot_saw' and heats_per_flight > 0:
-        if (current_position + 1) % heats_per_flight == 0:
+        if (slot.closer if slot else (current_position + 1) % heats_per_flight == 0):
             score += 300
 
     # Event recency bonus (#11): encourage variety within each flight block by rewarding
     # placing an event that hasn't appeared yet in the current block.
     if event_last_block is not None and heats_per_flight > 0:
-        current_block = current_position // heats_per_flight
+        current_block = slot.block if slot else current_position // heats_per_flight
         event_id = getattr(event, 'id', None)
         if event_id is not None:
             last_block = event_last_block.get(event_id)
-            if last_block is None or last_block < current_block:
+            if last_block != current_block:
                 score += 30
 
     # Gear adjacency penalty: penalize placing a heat immediately after one that
@@ -1090,7 +1383,7 @@ def _calculate_heat_score(competitors: set, competitor_last_heat: dict,
             and heats_per_flight > 0):
         event_id = getattr(event, 'id', None)
         if event_id is not None:
-            current_block = current_position // heats_per_flight
+            current_block = slot.block if slot else current_position // heats_per_flight
             cap = event_per_flight_cap.get(event_id)
             if cap is not None:
                 already = event_heats_in_block.get((current_block, event_id), 0)
@@ -1254,45 +1547,44 @@ def get_flight_summary(tournament: Tournament) -> list:
     return summaries
 
 
+def competitor_intervals(ordered_heats):
+    """Yield successive Saturday starts using division-safe assignment IDs.
+
+    Positions are zero-based here. Convert to show numbers only for display.
+    """
+    last = {}
+    for position, heat in enumerate(ordered_heats):
+        minimum, _ = _get_spacing(heat.event)
+        for assignment in heat.assignments:
+            previous = last.get(assignment.uid)
+            if previous is not None:
+                yield assignment, previous, position, minimum
+            last[assignment.uid] = position
+
+
 def validate_competitor_spacing(tournament: Tournament) -> dict:
-    """
-    Validate that competitor spacing meets tier requirements.
-
-    Returns:
-        Dict with validation results and any violations
-    """
-    flights = Flight.query.filter_by(tournament_id=tournament.id).order_by(Flight.flight_number).all()
-
-    all_heats = []
-    for flight in flights:
-        flight_heats = flight.heats.order_by(Heat.flight_position).all()
-        all_heats.extend(flight_heats)
-
-    competitor_appearances = {}
-    violations = []
-
-    for i, heat in enumerate(all_heats):
-        min_sp, _ = _get_spacing(heat.event)
-        competitors = heat.get_competitors()
-        for comp_id in competitors:
-            if comp_id in competitor_appearances:
-                last_appearance = competitor_appearances[comp_id]
-                spacing = i - last_appearance
-                if spacing < min_sp:
-                    violations.append({
-                        'competitor_id': comp_id,
-                        'heat_1': last_appearance + 1,
-                        'heat_2': i + 1,
-                        'spacing': spacing,
-                        'required': min_sp
-                    })
-            competitor_appearances[comp_id] = i
-
+    """Summarize the same intervals used by the flight audit and Preflight."""
+    heats = (
+        Heat.query.join(Flight, Heat.flight_id == Flight.id)
+        .filter(Flight.tournament_id == tournament.id)
+        .order_by(Flight.flight_number, Heat.flight_position, Heat.id)
+        .all()
+    )
+    violations = [
+        {
+            'competitor_id': assignment.competitor_id,
+            'competitor_type': assignment.competitor_type,
+            'heat_1': first + 1,
+            'heat_2': second + 1,
+            'spacing': second - first,
+            'required': minimum,
+        }
+        for assignment, first, second, minimum in competitor_intervals(heats)
+        if second - first < minimum
+    ]
     return {
-        'valid': len(violations) == 0,
-        'total_heats': len(all_heats),
-        'violations': violations,
-        'violation_count': len(violations)
+        'valid': not violations, 'total_heats': len(heats),
+        'violations': violations, 'violation_count': len(violations),
     }
 
 
@@ -1324,6 +1616,29 @@ def find_stand_conflicts(ordered_heats: list[Heat]) -> list[dict]:
                 })
         last_seen[stand_type] = (position, heat)
     return conflicts
+
+
+def event_sequence_violations(ordered_heats):
+    """Check each event's run and heat numbers across all Saturday flights."""
+    previous = {}
+    violations = []
+    for position, heat in enumerate(ordered_heats):
+        key = (heat.run_number, heat.heat_number)
+        if heat.event_id in previous:
+            last, last_position = previous[heat.event_id]
+            if key < last:
+                violations.append({
+                    'event': heat.event.display_name if heat.event else str(heat.event_id),
+                    'heat_number': heat.heat_number,
+                    'run_number': heat.run_number,
+                    'previous_heat_number': last[1],
+                    'previous_run_number': last[0],
+                    'global_position': position,
+                    'previous_global_position': last_position,
+                    'flight': heat.flight.flight_number if heat.flight else None,
+                })
+        previous[heat.event_id] = (key, position)
+    return violations
 
 
 def build_flight_audit_report(tournament: Tournament) -> dict:
@@ -1366,66 +1681,47 @@ def build_flight_audit_report(tournament: Tournament) -> dict:
             h.flight_position if h.flight_position is not None else 0,
         )
     )
-    all_heat_data = []
-    for heat in batched_heats:
-        flight = flight_lookup[heat.flight_id]
-        all_heat_data.append({
-                'heat': heat,
-                'event': heat.event,
-                'flight_number': flight.flight_number,
-                'flight_position': heat.flight_position,
-                'competitors': list(heat.get_competitors()),
-            })
+    # Legacy competitor numbers overlap across divisions. Use the same
+    # stable assignment identities used for placing college spillover.
+    identities = {
+        a.uid: {'competitor_id': a.competitor_id, 'competitor_type': a.competitor_type}
+        for heat in batched_heats for a in heat.assignments
+    }
+    all_heat_data = [
+        {
+            'heat': heat,
+            'event': heat.event,
+            'flight_number': flight_lookup[heat.flight_id].flight_number,
+            'flight_position': heat.flight_position,
+            'competitors': [a.uid for a in heat.assignments],
+        } for heat in batched_heats
+    ]
 
-    stand_conflicts = find_stand_conflicts([hd['heat'] for hd in all_heat_data])
-
-    # 1. Sequential order check (#15)
-    event_last_heat_num: dict[int, int] = {}
-    event_last_flight_pos: dict[int, int] = {}
-    sequential_violations: list[dict] = []
-    for pos, hd in enumerate(all_heat_data):
-        eid = hd['heat'].event_id
-        hn = hd['heat'].heat_number
-        if eid in event_last_heat_num and hn < event_last_heat_num[eid]:
-            sequential_violations.append({
-                'event': hd['event'].display_name if hd['event'] else str(eid),
-                'heat_number': hn,
-                'previous_heat_number': event_last_heat_num[eid],
-                'global_position': pos,
-                'previous_global_position': event_last_flight_pos[eid],
-                'flight': hd['flight_number'],
-            })
-        event_last_heat_num[eid] = hn
-        event_last_flight_pos[eid] = pos
+    stand_conflicts = find_stand_conflicts(batched_heats)
+    sequential_violations = event_sequence_violations(batched_heats)
 
     # 2 + 3. Competitor spacing audit (#16)
-    competitor_last: dict[int, int] = {}
-    competitor_spacings: dict[int, list[int]] = {}
-    spacing_violations: list[dict] = []
-
-    for pos, hd in enumerate(all_heat_data):
-        event = hd['event']
-        min_sp, _ = _get_spacing(event)
-        for cid in hd['competitors']:
-            if cid in competitor_last:
-                spacing = pos - competitor_last[cid]
-                competitor_spacings.setdefault(cid, []).append(spacing)
-                if spacing < min_sp:
-                    spacing_violations.append({
-                        'competitor_id': cid,
-                        'position_1': competitor_last[cid],
-                        'position_2': pos,
-                        'spacing': spacing,
-                        'required': min_sp,
-                        'event': event.display_name if event else '?',
-                    })
-            competitor_last[cid] = pos
+    competitor_spacings = {}
+    spacing_violations = []
+    for assignment, first, second, minimum in competitor_intervals(batched_heats):
+        spacing = second - first
+        competitor_spacings.setdefault(assignment.uid, []).append(spacing)
+        if spacing < minimum:
+            event = batched_heats[second].event
+            spacing_violations.append({
+                **identities[assignment.uid],
+                'position_1': first,
+                'position_2': second,
+                'spacing': spacing,
+                'required': minimum,
+                'event': event.display_name if event else '?',
+            })
 
     # Per-competitor stats
     competitor_stats: list[dict] = []
     for cid, spacings in competitor_spacings.items():
         competitor_stats.append({
-            'competitor_id': cid,
+            **identities[cid],
             'appearances': len(spacings) + 1,
             'min_spacing': min(spacings),
             'avg_spacing': round(sum(spacings) / len(spacings), 1),
@@ -1456,7 +1752,7 @@ def build_flight_audit_report(tournament: Tournament) -> dict:
         # Same competitor in consecutive heats — not gear sharing but is a spacing issue
         for cid in overlap:
             gear_adjacency_warnings.append({
-                'competitor_id': cid,
+                **identities[cid],
                 'position': i,
                 'next_position': i + 1,
                 'type': 'back_to_back',
@@ -1649,26 +1945,26 @@ def integrate_college_spillover_into_flights(
 
     def _candidate_insert_index(candidate_flight, candidate_heat):
         placed_heats = flight_heats[candidate_flight.id]
-        if (
-            candidate_flight is not last_flight
-            or _is_chokerman_run2_heat(candidate_heat)
-        ):
-            return len(placed_heats)
         insert_at = len(placed_heats)
-        while (
-            insert_at > 0
-            and _is_chokerman_run2_heat(placed_heats[insert_at - 1])
-            and placed_heats[insert_at - 1].status == 'pending'
-        ):
-            insert_at -= 1
+        if _is_chokerman_run2_heat(candidate_heat):
+            return insert_at
+        # A later heat may already be integrated, or tentatively placed
+        # first during a backwards search. Never cross it or the closer.
+        for index, other in enumerate(placed_heats):
+            if candidate_flight is last_flight and _is_chokerman_run2_heat(other):
+                return index
+            if other.event_id == candidate_heat.event_id and (
+                other.run_number, other.heat_number
+            ) > (candidate_heat.run_number, candidate_heat.heat_number):
+                return index
         return insert_at
 
-    def _projected_order(candidate_flight=None, candidate_heat=None):
+    def _projected_order(candidate_flight=None, candidate_heat=None, at=None):
         ordered = []
         for flight in flights:
             placed_heats = flight_heats[flight.id]
             if candidate_flight is flight and candidate_heat is not None:
-                insert_at = _candidate_insert_index(flight, candidate_heat)
+                insert_at = _candidate_insert_index(flight, candidate_heat) if at is None else at
                 ordered.extend(placed_heats[:insert_at])
                 ordered.append(candidate_heat)
                 ordered.extend(placed_heats[insert_at:])
@@ -1685,39 +1981,31 @@ def integrate_college_spillover_into_flights(
     def _conflict_identity(conflict):
         return tuple(conflict['heat_ids'])
 
-    def _spacing_cost(projected_order, candidate_heat):
-        candidate_position = next(
-            index for index, placed_heat in enumerate(projected_order)
-            if placed_heat is candidate_heat
-        )
-        violation_count = 0
-        total_shortfall = 0
-        candidate_uids = {assignment.uid for assignment in candidate_heat.assignments}
-        for competitor_uid in candidate_uids:
-            other_positions = [
-                index for index, placed_heat in enumerate(projected_order)
-                if placed_heat is not candidate_heat
-                and competitor_uid in {
-                    assignment.uid for assignment in placed_heat.assignments
-                }
-            ]
-            previous = [position for position in other_positions if position < candidate_position]
-            following = [position for position in other_positions if position > candidate_position]
-            neighboring_positions = []
-            if previous:
-                neighboring_positions.append(max(previous))
-            if following:
-                neighboring_positions.append(min(following))
-            for other_position in neighboring_positions:
-                gap = abs(candidate_position - other_position)
-                if gap < MIN_HEAT_SPACING:
-                    violation_count += 1
-                    total_shortfall += MIN_HEAT_SPACING - gap
-        return violation_count, total_shortfall
+    def _spacing_cost(order, added_ids):
+        # Use the same next-event threshold as the saved Saturday audit,
+        # including starts on either side of a flight boundary.
+        consecutive = count = shortfall = 0
+        for _, first, second, minimum in competitor_intervals(order):
+            gap = second - first
+            if gap < minimum and (order[first].id in added_ids or order[second].id in added_ids):
+                consecutive += gap == 1
+                count += 1
+                shortfall += minimum - gap
+        return consecutive, count, shortfall
+
+    def _setup_cost(order, existing):
+        conflicts = [
+            c for c in find_stand_conflicts(order)
+            if _conflict_identity(c) not in existing
+        ]
+        return len(conflicts), sum(_STAND_CONFLICT_GAP - c['gap'] for c in conflicts)
 
     def _event_order_key(event):
-        chokerman_last = 1 if event.name == "Chokerman's Race" else 0
-        return (chokerman_last, event.name, event.gender or '')
+        # Reserve the few gaps on Pole 2 for the mandatory climb. Place
+        # the fixed closing block next so optional events can account
+        # for those athletes when computing rest.
+        priority = {'Speed Climb': 0, "Chokerman's Race": 1}.get(event.name, 2)
+        return (priority, event.name, event.gender or '')
 
     event_heat_groups = []
     for event in sorted(events, key=_event_order_key):
@@ -1765,8 +2053,7 @@ def integrate_college_spillover_into_flights(
         _conflict_identity(conflict) for conflict in find_stand_conflicts(initial_order)
     }
 
-    def _choose_flight(heat):
-        nonlocal flight_idx
+    def _choose_flight(heat, cursor, direction):
 
         if placement_mode == PLACEMENT_MODE_CLUSTER:
             preferred_flights = [
@@ -1781,7 +2068,7 @@ def integrate_college_spillover_into_flights(
                 ]
         else:
             preferred_flights = [
-                flights[(flight_idx + offset) % len(flights)]
+                flights[(cursor + direction * offset) % len(flights)]
                 for offset in range(len(flights))
             ]
 
@@ -1790,37 +2077,79 @@ def integrate_college_spillover_into_flights(
             for conflict in find_stand_conflicts(_projected_order())
         }
         candidates = []
-        for preference, candidate_flight in enumerate(preferred_flights):
+        # A later heat must never wrap to a flight before its predecessor.
+        # Cluster preference can fill up, so consider every remaining flight
+        # for which the event's complete run/heat sequence remains legal.
+        fallback = [flight for flight in flights if flight not in preferred_flights]
+        for preference, candidate_flight in enumerate(preferred_flights + fallback):
             projected_order = _projected_order(candidate_flight, heat)
-            spacing_count, spacing_shortfall = _spacing_cost(projected_order, heat)
-            projected_conflicts = find_stand_conflicts(projected_order)
-            new_conflicts = [
-                conflict for conflict in projected_conflicts
-                if _conflict_identity(conflict) not in current_conflict_ids
+            event_keys = [
+                (row.run_number, row.heat_number) for row in projected_order
+                if row.event_id == heat.event_id
             ]
-            stand_conflict_shortfall = sum(
-                _STAND_CONFLICT_GAP - conflict['gap']
-                for conflict in new_conflicts
-            )
+            if event_keys != sorted(event_keys):
+                continue
             rank = (
-                spacing_count > 0,
-                spacing_count,
-                spacing_shortfall,
-                len(new_conflicts) > 0,
-                len(new_conflicts),
-                stand_conflict_shortfall,
+                _spacing_cost(projected_order, {heat.id}),
+                _setup_cost(projected_order, current_conflict_ids),
                 preference,
             )
             candidates.append((rank, candidate_flight))
 
-        target = min(candidates, key=lambda item: item[0])[1]
-        if placement_mode == PLACEMENT_MODE_ROUNDROBIN:
-            flight_idx = (flight_list_indexes[target.id] + 1) % len(flights)
-        return target
-
-    def _append_to_flight(heat, target):
-        placed_heats = flight_heats[target.id]
+        if not candidates:
+            raise FlightRebuildSafetyError(
+                f'Cannot place {heat.event.display_name} heat {heat.heat_number} in sequence. '
+                'Rebuild pending flights before adding spillover.'
+            )
+        (rest, setup, _), target = min(candidates, key=lambda item: item[0])
         insert_at = _candidate_insert_index(target, heat)
+        # If flight ends leave a field or recovery conflict, try the
+        # interior without worsening either one or reversing an event.
+        if rest[1] or setup[0]:
+            for _, flight in sorted(candidates, key=lambda row: row[0]):
+                end = _candidate_insert_index(flight, heat)
+                for at in range(end - 1, -1, -1):
+                    trial = _projected_order(flight, heat, at)
+                    keys = [
+                        (row.run_number, row.heat_number) for row in trial
+                        if row.event_id == heat.event_id
+                    ]
+                    if keys != sorted(keys):
+                        break
+                    if any(_conflict_identity(c) not in current_conflict_ids
+                           for c in find_stand_conflicts(trial)):
+                        continue
+                    spacing = _spacing_cost(trial, {heat.id})
+                    if spacing < rest or (setup[0] and spacing == rest):
+                        if not spacing[1]:
+                            return flight, at
+                        rest, setup = spacing, (0, 0)
+                        target, insert_at = flight, at
+        return target, insert_at
+
+    def _plan_event(pending, direction):
+        # Simulate the entire event before changing any persisted positions.
+        # An initially safe first heat can otherwise use the last reset
+        # window and force every following heat into the wrong setup.
+        cursor = flight_idx if direction == 1 else len(flights) - 1
+        plan = []
+        for heat in pending[::direction]:
+            target, at = _choose_flight(heat, cursor, direction)
+            flight_heats[target.id].insert(at, heat)
+            plan.append((heat, target, at))
+            cursor = (flight_list_indexes[target.id] + direction) % len(flights)
+
+        order = _projected_order()
+        rest = _spacing_cost(order, {h.id for h in pending})
+        setup = _setup_cost(order, initial_conflict_ids)
+        for _, target, at in reversed(plan):
+            flight_heats[target.id].pop(at)
+        return plan, rest, setup
+
+    def _append_to_flight(heat, target, insert_at=None):
+        placed_heats = flight_heats[target.id]
+        if insert_at is None:
+            insert_at = _candidate_insert_index(target, heat)
         if insert_at < len(placed_heats):
             tail = placed_heats[insert_at:]
             tail_positions = [tail_heat.flight_position for tail_heat in tail]
@@ -1848,19 +2177,25 @@ def integrate_college_spillover_into_flights(
 
     for event, heats in event_heat_groups:
         per_event += 1
-        for heat in heats:
-            if heat.status == 'completed':
-                skipped_completed += 1
-                continue
-            # Keep preexisting placement if already integrated.
-            if heat.flight_id is not None:
-                continue
-            if event.name == "Chokerman's Race":
-                # Always place at end of last flight (show climax — sealed position).
+        skipped_completed += sum(h.status == 'completed' for h in heats)
+        pending = [h for h in heats if h.status != 'completed' and h.flight_id is None]
+        if not pending:
+            continue
+        if event.name == "Chokerman's Race":
+            for heat in pending:
                 _append_to_flight(heat, last_flight)
-            else:
-                _append_to_flight(heat, _choose_flight(heat))
-            integrated += 1
+        else:
+            plan, rest, setup = _plan_event(pending, 1)
+            if len(pending) > 1 and (setup[0] or rest[1]):
+                alternate, other_rest, other_setup = _plan_event(pending, -1)
+                if (other_rest <= rest and other_setup <= setup
+                        and (other_setup < setup or other_rest < rest)):
+                    plan = alternate
+            for heat, target, at in plan:
+                _append_to_flight(heat, target, at)
+            if placement_mode == PLACEMENT_MODE_ROUNDROBIN:
+                flight_idx = (flight_list_indexes[pending[-1].flight_id] + 1) % len(flights)
+        integrated += len(pending)
 
     validate_chokerman_closer_invariant(
         tournament,

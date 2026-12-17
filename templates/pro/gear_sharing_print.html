@@ -31,13 +31,13 @@
 </div>
 
 <h1>Gear Sharing Report</h1>
-<p>{{ tournament.name }} {{ tournament.year }} — Pro Division
+<p>{{ tournament.name }} {{ tournament.year }} — Pro and College
 {% if tournament.pro_date %} &mdash; {{ tournament.pro_date }}{% endif %}
 </p>
 
 {% set springboard_groups = report.pro_groups | selectattr('event_label', 'search', '(?i)springboard|1.?board') | list %}
-{% set crosscut_groups = report.pro_groups | selectattr('event_label', 'search', '(?i)buck|jack|jill|crosscut|handsaw|saw') | list %}
-{% set chainsaw_groups = report.pro_groups | selectattr('event_label', 'search', '(?i)hot.?saw|stock.?saw|chainsaw|power') | list %}
+{% set crosscut_groups = report.pro_groups | selectattr('event_label', 'search', '(?i)buck|jack|jill|crosscut|hand.?saw') | list %}
+{% set chainsaw_groups = report.pro_groups | selectattr('event_label', 'search', '(?i)hot.?saw|cookie.?stack|obstacle.?pole|chainsaw|power') | list %}
 {% set other_groups = [] %}
 {% for group in report.pro_groups %}
   {% if group not in springboard_groups and group not in crosscut_groups and group not in chainsaw_groups %}
@@ -99,7 +99,7 @@
 <!-- Chainsaw / Power Saw Groups -->
 {% if chainsaw_groups %}
 <h2>Chainsaw / Power Saw Groups ({{ chainsaw_groups|length }})</h2>
-<p class="section-note">Includes Hot Saw and Stock Saw. Members share a saw.</p>
+<p class="section-note">Verify the personal saw and its users. The show provides the Stock Saws.</p>
 {{ group_table(chainsaw_groups) }}
 {% endif %}
 
@@ -109,11 +109,56 @@
 {{ group_table(other_groups) }}
 {% endif %}
 
-{% if not report.pro_groups %}
+{% if not report.pro_groups and not report.named_groups %}
 <p><em>No verified gear-sharing groups found.</em></p>
 {% endif %}
 
-<!-- Unresolved Entries -->
+{% if report.named_groups %}
+<h2>Named Pro Equipment</h2>
+<table>
+    <thead><tr><th>Item</th><th>Event</th><th>Users</th><th>Heat status</th></tr></thead>
+    <tbody>
+    {% for group in report.named_groups %}
+        <tr>
+            <td>{{ group.name }}</td>
+            <td>{{ group.event_label }}</td>
+            <td>{{ group.members|map(attribute='name')|join(', ') }}</td>
+            <td>{{ 'Conflict' if group.heat_conflict else 'No conflict found' }}</td>
+        </tr>
+    {% endfor %}
+    </tbody>
+</table>
+{% endif %}
+
+{% for division, conflicts in [('Pro', report.pro_conflicts), ('College', report.college_conflicts)] %}
+{% if conflicts %}
+<h2>{{ division }} heat conflicts</h2>
+<ul>
+    {% for row in conflicts %}
+    <li>{{ row.event.display_name }}, Heat {{ row.heat.heat_number }}, Run {{ row.heat.run_number }}.
+        {{ row.comp_a.display_name }} and {{ row.comp_b.display_name }} need different heats.</li>
+    {% endfor %}
+</ul>
+{% endif %}
+{% endfor %}
+
+{% if report.confirmations %}
+<h2>Partner confirmations</h2>
+<ul>
+    {% for row in report.confirmations %}
+    <li>{{ row.event_label }} · {{ row.comp_a.name }} and {{ row.comp_b.name }}
+                {% if row.reciprocal %}· Both declared USING{% else %}· Only {{ row.comp_a.name }} declared USING{% endif %}
+            </li>
+    {% endfor %}
+</ul>
+{% endif %}
+
+{% if report.missing_details %}
+<h2>Confirm Missing Gear Declarations</h2>
+<p>Check the item and its users with each athlete before releasing heats.</p>
+<ul>{% for person in report.missing_details %}<li>{{ person.name }}</li>{% endfor %}</ul>
+{% endif %}
+
 {% if report.pro_unresolved %}
 <h2>Unresolved Entries ({{ report.pro_unresolved|length }})</h2>
 <p class="section-note">These entries have issues that need to be resolved before scheduling.</p>
@@ -142,7 +187,7 @@
 <!-- College Gear Constraints -->
 {% if report.college_constraints %}
 <h2>College Gear Constraints ({{ report.college_constraints|length }})</h2>
-<p class="section-note">College competitors sharing gear — for reference only.</p>
+<p class="section-note">Check each physical item. Different entries using one item need separate heats.</p>
 <table>
     <thead>
         <tr>

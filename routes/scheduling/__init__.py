@@ -22,7 +22,6 @@ import re
 
 from flask import Blueprint
 
-import config
 from config import LIST_ONLY_EVENT_NAMES
 from database import db
 from models import Event, EventResult, Flight, Heat, HeatAssignment, Tournament
@@ -50,15 +49,9 @@ def _is_list_only_event(event: Event) -> bool:
 
 
 def _max_per_heat(event: Event) -> int:
-    """Authoritative max competitors per heat for an event.
-
-    Resolution order: event.max_stands → config.STAND_CONFIGS → hard default 4.
-    Matches the logic in services/heat_generator.py line 106.
-    """
-    if event.max_stands is not None:
-        return event.max_stands
-    stand_config = config.STAND_CONFIGS.get(event.stand_type or '', {})
-    return stand_config.get('total', 4)
+    """Available stand units. A confirmed pair occupies one stand."""
+    from services.heat_generator import heat_stand_capacity
+    return heat_stand_capacity(event)
 
 
 def _load_competitor_lookup(event: Event, competitor_ids: list) -> dict:
@@ -294,7 +287,7 @@ def _generate_all_heats(tournament: Tournament, generate_event_heats_fn):
         per_event_blurbs = []
         for ev, rows in unpaired_by_event:
             # Build each name blurb without backslashes inside the f-string
-            # expression (Python 3.10 / pre-PEP-701 constraint). Prod runs 3.10.
+            # expression for compatibility with Python versions before 3.12.
             def _blurb(row: dict) -> str:
                 partner = row.get('partner_name') or ''
                 if partner:

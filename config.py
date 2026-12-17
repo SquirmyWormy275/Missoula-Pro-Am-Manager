@@ -328,6 +328,10 @@ NO_CONSTRAINT_STAND_TYPES = {
 }
 
 # Stand configurations
+# Field layout confirmed by the event owner, 2026-12-17. Both divisions
+# use the same two physical stands, including after scratches and edits.
+STOCK_SAW_STANDS = (1, 2)
+
 STAND_CONFIGS = {
     'springboard': {
         'total': 4,
@@ -357,8 +361,8 @@ STAND_CONFIGS = {
     },
     'stock_saw': {
         'total': 2,
-        'specific_stands': [7, 8],
-        'labels': ['Stand 7', 'Stand 8']
+        'specific_stands': list(STOCK_SAW_STANDS),
+        'labels': [f'Stand {number}' for number in STOCK_SAW_STANDS]
     },
     'hot_saw': {
         'total': 4,
@@ -415,9 +419,11 @@ COLLEGE_OPEN_EVENTS = [
 
 # College events - CLOSED (max 6 per athlete)
 COLLEGE_CLOSED_EVENTS = [
-    {'name': 'Underhand Hard Hit', 'scoring_type': 'hits', 'stand_type': 'underhand', 'is_gendered': True},
+    {'name': 'Underhand Hard Hit', 'scoring_type': 'hits', 'scoring_order': 'lowest_wins',
+     'stand_type': 'underhand', 'is_gendered': True},
     {'name': 'Underhand Speed', 'scoring_type': 'time', 'stand_type': 'underhand', 'is_gendered': True},
-    {'name': 'Standing Block Hard Hit', 'scoring_type': 'hits', 'stand_type': 'standing_block', 'is_gendered': True},
+    {'name': 'Standing Block Hard Hit', 'scoring_type': 'hits', 'scoring_order': 'lowest_wins',
+     'stand_type': 'standing_block', 'is_gendered': True},
     {'name': 'Standing Block Speed', 'scoring_type': 'time', 'stand_type': 'standing_block', 'is_gendered': True},
     {'name': 'Single Buck', 'scoring_type': 'time', 'stand_type': 'saw_hand', 'is_gendered': True},
     {'name': 'Double Buck', 'scoring_type': 'time', 'stand_type': 'saw_hand', 'is_gendered': True, 'is_partnered': True, 'partner_gender': 'same'},
@@ -522,7 +528,8 @@ def event_rank_category(event) -> 'str | None':
     if st == 'saw_hand':
         if not getattr(event, 'is_partnered', False):
             return 'singlebuck'
-        if getattr(event, 'partner_gender', None) == 'mixed':
+        if (getattr(event, 'partner_gender_requirement', None)
+                or getattr(event, 'partner_gender', None)) == 'mixed':
             return 'jack_jill'
         return 'doublebuck'
     if st == 'birling':

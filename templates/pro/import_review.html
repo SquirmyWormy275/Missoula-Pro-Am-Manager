@@ -48,7 +48,7 @@
             Some rows have issues highlighted below.
             <strong>Red rows</strong> have no signed waiver.
             <strong>Yellow rows</strong> have partner or gear-sharing issues.
-            You can still confirm the import — issues are informational only.
+            You can confirm the import now. Resolve missing partners and gear details before building the show.
         </div>
     </div>
     {% endif %}
@@ -147,10 +147,13 @@
                             </td>
 
                             <td>
-                                {% if e.gear_sharing %}
-                                    <i class="bi bi-check-circle-fill text-success"></i>
+                                {% if e.gear_sharing or e.gear_sharing_details %}
                                     {% if e.gear_sharing_details %}
+                                        <i class="bi bi-check-circle-fill text-success"></i>
                                         <small class="d-block text-muted">{{ e.gear_sharing_details }}</small>
+                                    {% else %}
+                                        <strong>Missing gear details</strong>
+                                        <small class="d-block">Import can proceed. Resolve in Gear Sharing Manager before generating heats.</small>
                                     {% endif %}
                                 {% else %}
                                     <span class="text-muted">—</span>

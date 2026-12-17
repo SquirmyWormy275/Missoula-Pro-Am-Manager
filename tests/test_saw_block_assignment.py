@@ -574,7 +574,7 @@ def test_stock_saw_unaffected(db_session, tournament):
         db_session, tournament, "Stock Saw", "college", "M", stand_type="stock_saw"
     )
 
-    # Stock saw runs on stands 7-8 per Missoula rule
+    # Deliberately seed legacy Stock Saw seats. Hand-saw rotation must leave them alone.
     h = _make_heat(
         db_session, stock, 1, competitors=[1, 2], stand_assignments={"1": 7, "2": 8}
     )

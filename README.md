@@ -1,15 +1,31 @@
-# Missoula Pro Am Manager — V2.14.19
+# Missoula Pro Am Manager — V2.14.20
 
 A web-based tournament management system for the Missoula Pro Am timbersports competition.
 
-V2.14.19 enforces tournament assignments for staff, protects relay payout editing
-and limits the public handicap feed to completed history. Existing credentials and scores are
-preserved. See [Security controls and rollout](docs/SECURITY_CONTROLS.md) before
-preparing offline devices for this update.
+V2.14.20 groups ranked competitors by ability, separates users of shared
+equipment and assigns college and pro Stock Saw to stands **1 and 2**.
+Use [Preflight and the judge checklist](docs/SCHEDULING_VERIFICATION.md)
+to review pending schedules. This update preserves saved tournaments and
+completed results. See [Security controls and rollout](docs/SECURITY_CONTROLS.md)
+before preparing offline devices.
+
+## Rehearse a show
+
+The judge needs to know **who competes together**, **where each person
+stands** and **when they return to the field**. Start with the
+[judge's checklist](docs/SCHEDULING_VERIFICATION.md). It walks through
+ranked heats, shared saws, course changes and a check against the printed cards.
+
+The [heat generator](services/heat_generator.py) keeps compatible ability
+groups and partner pairs together. The [flight builder](services/flight_builder.py)
+compares Saturday running orders for field resets and athlete rest. See the
+[rehearsal results](docs/SCHEDULING_VERIFICATION.md#what-the-rehearsals-checked)
+and [executable examples](tests/test_owner_scheduling.py) before making changes.
 
 ## Quick Start
 
-The repository pins Python 3.10.13 in `.python-version` and `runtime.txt`.
+The application and its CI jobs use Python 3.11.18. Create a fresh virtual
+environment when upgrading from 3.10. See the [runtime change](docs/SECURITY_CONTROLS.md#application-runtime) for the dependency and deployment checks.
 Run these commands from the repository directory in an activated virtual
 environment. See [local development](#local-development)
 for developer tooling and [DEVELOPMENT.md](DEVELOPMENT.md) for configuration.
@@ -131,10 +147,9 @@ For each event:
 2. Click on an event name
 3. Click **"Generate Heats"**
 
-The system will automatically create heats based on:
-- Number of competitors
-- Number of stands/stations available
-- Partner assignments (partners go in the same heat)
+Check the entrants, stand capacity, loan records and partner assignments.
+A saw pair shares one stand. Separate pairs borrowing the same saw need
+different heats. Stock Saw uses stands **1 and 2** in both divisions.
 
 ### Step 4: Run the Competition
 
@@ -189,19 +204,20 @@ For each pro event:
 
 ### Step 4: Generate Heats
 
-Same as college - go to each event and click **"Generate Heats"**
+Check the rankings by discipline, slow Springboard flags and left-handed
+cutters. Resolve missing loan details in **Gear Sharing Manager** and check
+**Preflight**. Generate the full schedule to calculate heat rosters, flights
+and saw stands together.
 
 ### Step 5: Build Flights
 
-Flights group heats from different events together for the show format.
+Use **Build Flights** on the Pro Dashboard to reorder existing heats.
+The default target is eight regular pro heats per flight. College heats
+and special events change the final counts.
 
-1. Go to **"Build Flights"** from the Pro Dashboard
-2. Review the settings (default: 8 heats per flight)
-3. Click **"Build Flights"**
-
-**Important:** The system automatically:
-- Mixes different events in each flight (keeps crowd engaged)
-- Ensures each competitor has at least 4-5 heats between their events (gives athletes rest time)
+Inspect the saved Saturday order in **Preflight**. A competitor may need a
+longer break, especially before Springboard or hand sawing. Check the field
+crew's reset time, then compare Heat Sheets and Day Schedule before printing.
 
 ### Step 6: Run the Show
 
@@ -576,11 +592,11 @@ command is `flask db upgrade` via Railway `preDeployCommand`
 
 Operational docs:
 
+- [Verify heats, stand assignments and Saturday flights](docs/SCHEDULING_VERIFICATION.md)
 - [Release Checklist](docs/RELEASE_CHECKLIST.md)
 - [Rollback SOP](docs/ROLLBACK_SOP.md)
 - [GitHub Required Settings](docs/GITHUB_REQUIRED_SETTINGS.md)
 
 ---
 
-*Setup and version references checked October 11, 2026. Application version:
-2.14.19, as declared in [pyproject.toml](pyproject.toml).*
+*Application version [2.14.20](pyproject.toml) · December 17, 2026*

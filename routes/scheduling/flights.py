@@ -49,7 +49,7 @@ from services.schedule_generation import (
     resolve_num_flights as _resolve_num_flights_from_persisted_config,
 )
 
-from . import _build_pro_flights_if_possible, scheduling_bp
+from . import _build_pro_flights_if_possible, _max_per_heat, scheduling_bp
 from .spillover_feedback import flash_spillover_result, spillover_result_payload
 
 
@@ -777,13 +777,15 @@ def reorder_flight_heats(tournament_id, flight_id):
         invalid_sequence = _reject_invalid_flight_sequence(tournament)
         if invalid_sequence:
             return invalid_sequence
+        from services.saw_block_assignment import assign_saw_blocks
+        assign_saw_blocks(tournament, commit=False)
         db.session.commit()
+    except (ValueError, RuntimeError) as exc:
+        db.session.rollback()
+        return jsonify({'ok': False, 'code': 'stand_conflict', 'error': str(exc)}), 409
     except (IntegrityError, StaleDataError):
         return _flight_order_conflict_response()
     log_action('flight_heats_reordered', 'flight', flight_id, {'order': heat_ids})
-
-    from services.saw_block_assignment import trigger_saw_block_recompute
-    trigger_saw_block_recompute(tournament)
 
     return jsonify({
         'ok': True,
@@ -903,15 +905,17 @@ def bulk_reorder_flights(tournament_id):
         invalid_sequence = _reject_invalid_flight_sequence(tournament)
         if invalid_sequence:
             return invalid_sequence
+        from services.saw_block_assignment import assign_saw_blocks
+        assign_saw_blocks(tournament, commit=False)
         db.session.commit()
+    except (ValueError, RuntimeError) as exc:
+        db.session.rollback()
+        return jsonify({'ok': False, 'code': 'stand_conflict', 'error': str(exc)}), 409
     except (IntegrityError, StaleDataError):
         return _flight_order_conflict_response()
 
     log_action('flights_bulk_reordered', 'tournament', tournament_id,
                {'flights': [{'flight_id': fid, 'count': len(hids)} for fid, hids in payload]})
-
-    from services.saw_block_assignment import trigger_saw_block_recompute
-    trigger_saw_block_recompute(tournament)
 
     return jsonify({
         'ok': True,
@@ -1034,6 +1038,9 @@ def drag_move_competitor(tournament_id, source_heat_id):
     if len(set(competitor_ids)) != len(competitor_ids):
         return jsonify({'ok': False, 'error': 'Each competitor may be moved only once.'}), 400
 
+    if not event.is_partnered and len(competitor_ids) != 1:
+        return jsonify({'ok': False, 'error': 'Move one individual at a time.'}), 400
+
     if event.is_partnered:
         if len(competitor_ids) != 2:
             return jsonify({
@@ -1069,25 +1076,28 @@ def drag_move_competitor(tournament_id, source_heat_id):
             }), 400
 
     # Target heat capacity check.
-    max_stands = event.max_stands or 4
+    max_stands = _max_per_heat(event)
     target_comps = target.get_competitors()
     target_assignments = target.get_stand_assignments()
     used_stands = {int(value) for value in target_assignments.values() if value is not None}
     stands_needed = 1 if event.is_partnered else len(competitor_ids)
-    if len(used_stands) + stands_needed > max_stands:
+    occupied = len(used_stands) if event.is_partnered else len(target_comps)
+    if occupied + stands_needed > max_stands:
         return jsonify({
             'ok': False,
             'code': 'target_full',
             'error': (
                 f'Target heat {target.heat_number} is full '
-                f'({len(used_stands)}/{max_stands} stands occupied). '
+                f'({occupied}/{max_stands} stands occupied). '
                 'Use the holding bin to rearrange, or pick a heat with open stands.'
             ),
         }), 409
 
     # Drag-and-drop is another mutation path into a heat. Keep it under the
     # same shared-equipment rule enforced by the manual heat editor.
-    from .heats import _gear_conflicts_for_heat_change
+    from services.heat_generator import plan_target_stands
+
+    from .heats import _finish_stand_edit, _gear_conflicts_for_heat_change
 
     conflicts = sorted({
         conflict_name
@@ -1104,53 +1114,22 @@ def drag_move_competitor(tournament_id, source_heat_id):
             ),
         }), 409
 
-    # Perform the move.
-    source_assignments = source.get_stand_assignments()
-    target_assignments = target.get_stand_assignments()
-
-    used_stands = {int(v) for v in target_assignments.values() if v is not None}
-    next_free = 1
-    def _next_stand():
-        nonlocal next_free
-        while next_free in used_stands:
-            next_free += 1
-        stand = next_free
-        used_stands.add(stand)
-        next_free += 1
-        return stand
-
-    # Membership and stands accumulate in plain lists and dicts and go to each
-    # heat in one roster write at the bottom. The per-competitor version was
-    # four writes per mover plus a raw json.dumps and two sync_assignments to
-    # copy the result into the rows; a five-competitor move rebuilt the target
-    # heat's assignment rows five times to reach one final layout.
-    source_ids = source.get_competitors()
-    target_ids = target.get_competitors()
-    paired_stand = _next_stand() if event.is_partnered else None
-    for cid in competitor_ids:
-        if cid in source_ids:
+    try:
+        target_assignments = plan_target_stands(event, target, competitor_ids)
+        source_assignments = source.get_stand_assignments()
+        source_ids = source.get_competitors()
+        target_ids = target.get_competitors() + competitor_ids
+        for cid in competitor_ids:
             source_ids.remove(cid)
-        source_assignments.pop(str(cid), None)
-        if cid not in target_ids:
-            target_ids.append(cid)
-        target_assignments[str(cid)] = paired_stand if paired_stand is not None else _next_stand()
+            source_assignments.pop(str(cid), None)
 
-    competitor_type = 'pro' if event.event_type == 'pro' else 'college'
-    source.set_roster(competitor_type, source_ids, source_assignments)
-    target.set_roster(competitor_type, target_ids, target_assignments)
-    db.session.flush()
-
-    # Stock Saw: a move can leave the source/target with a solo on the same
-    # stand as a neighbour — re-alternate 7/8 before committing so the state
-    # the judge sees already has clean alternation.
-    try:
-        from services.heat_generator import rebalance_stock_saw_solo_stands
-        rebalance_stock_saw_solo_stands(event)
-    except Exception:
-        pass  # Rebalance must not block the move.
-
-    try:
+        source.set_roster(event.event_type, source_ids, source_assignments)
+        target.set_roster(event.event_type, target_ids, target_assignments)
+        _finish_stand_edit(event)
         db.session.commit()
+    except (ValueError, RuntimeError) as exc:
+        db.session.rollback()
+        return jsonify({'ok': False, 'code': 'stand_conflict', 'error': str(exc)}), 409
     except StaleDataError:
         db.session.rollback()
         return jsonify({
@@ -1168,9 +1147,6 @@ def drag_move_competitor(tournament_id, source_heat_id):
         'competitor_ids': competitor_ids,
         'event_id': event.id,
     })
-
-    from services.saw_block_assignment import trigger_saw_block_recompute
-    trigger_saw_block_recompute(tournament)
 
     return jsonify({
         'ok': True,
