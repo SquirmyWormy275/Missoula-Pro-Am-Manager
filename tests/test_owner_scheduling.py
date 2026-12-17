@@ -1271,3 +1271,63 @@ def test_partial_group_cannot_silently_clear_a_pending_answer(db_session, auth_c
     db_session.expire_all()
     assert build_gear_report(t)['missing_details'] == [borrower]
     assert not any(p.get_gear_sharing() for p in people)
+
+
+def test_builder_can_avoid_a_consecutive_start_across_two_short_flights():
+    """A forward-only choice can trap cutter 6 at the flight boundary."""
+    from types import SimpleNamespace
+
+    from services.flight_builder import _optimize_heat_order
+
+    rosters = {
+        'underhand': [(1, 6)],
+        'springboard': [(4, 6)],
+        'saw_hand': [(4, 3), (5, 2), (7, 6)],
+        'standing_block': [(7, 5), (1, 3), (4, 6)],
+    }
+    entries = []
+    for eid, (kind, pairs) in enumerate(rosters.items(), 1):
+        event = SimpleNamespace(id=eid, name=kind, stand_type=kind)
+        for number, entrants in enumerate(pairs, 1):
+            heat = SimpleNamespace(id=len(entries)+1, event=event, event_id=eid, run_number=1, heat_number=number)
+            entries.append(dict(heat=heat, event=event, competitors=set(entrants), contains_lh=kind == 'springboard'))
+    order = _optimize_heat_order(entries, heats_per_flight=4, flight_sizes=[4, 4])
+    assert sorted(r['heat'].id for r in order) == list(range(1, 9))
+    assert all(a['competitors'].isdisjoint(b['competitors']) for a, b in zip(order, order[1:]))
+    for kind, expected in rosters.items():
+        showed = [r['heat'].heat_number for r in order if r['event'].stand_type == kind]
+        assert showed == list(range(1, len(expected)+1))
+    # Only six sequences meet the recovery and order rules. None has three
+    # events in both flights. Each can meet the two-heats-per-event target.
+    for flight in [order[:4], order[4:]]:
+        assert max(Counter(r['event'].id for r in flight).values()) <= 2
+
+
+@pytest.mark.parametrize('second_flight,neutral,expected', [
+    (False, True, True), (True, False, True), (True, True, False),
+])
+def test_saved_left_dummy_warning_survives_manual_flight_changes(
+        db_session, second_flight, neutral, expected):
+    from services.preflight import build_preflight_report
+    from tests.test_flight_builder_integration import _make_flight, _place_heat
+
+    t, _, _, heats = _field(db_session, count=2, capacity=4, left=(1, 2),
+                             name='Springboard', stand='springboard')
+    first = _make_flight(db_session, t, 1)
+    last = _make_flight(db_session, t, 2) if second_flight else first
+    _place_heat(heats[0], first, 1)
+    if neutral:
+        filler = _make_event(db_session, t, 'Underhand', stand_type='underhand')
+        _make_pro(db_session, t, 'Extra cutter', event_ids=[filler.id])
+        generate_event_heats(filler)
+        _place_heat(_all_heats_for_event(filler.id)[0], first, 2)
+    _place_heat(heats[1], last, 1 if second_flight else 3)
+    db_session.commit()
+    db_session.expire_all()
+    report = build_preflight_report(t)
+    assert not report['post_generation_blocking']
+    rows = [issue for issue in report['issues'] if issue['code'] == 'left_dummy_turnaround']
+    assert len(rows) == int(expected)
+    if expected:
+        assert rows[0]['heat_ids'] == [h.id for h in heats]
+        assert 'Flight 1, slot 1' in rows[0]['detail']

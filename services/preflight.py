@@ -869,6 +869,28 @@ def build_preflight_report(tournament: Tournament, saturday_college_event_ids: l
             f'{heat.event.display_name}{run}, heat {heat.heat_number}'
         )
 
+    # Read the saved order as well as any immediately generated warning.
+    # A hand edit or a rebuild in another process can change dummy demand.
+    left_ids = {c.id for c in active_pros if getattr(c, 'is_left_handed_springboard', False)}
+    last_dummy = None
+    for index, heat in enumerate(ordered_heats):
+        if (heat.event.event_type != 'pro' or heat.event.stand_type != 'springboard'
+                or not left_ids.intersection(heat.get_competitors())):
+            continue
+        if last_dummy is not None:
+            previous, earlier = last_dummy
+            if heat.flight_id == earlier.flight_id or index == previous + 1:
+                issues.append({
+                    'severity': 'medium', 'code': 'left_dummy_turnaround',
+                    'title': 'Check stand 4 between left-handed Springboard heats',
+                    'detail': (
+                        f'{describe_start(earlier)} and {describe_start(heat)} both need the '
+                        'left-handed dummy. Confirm reset time with the field crew.'
+                    ),
+                    'heat_ids': [earlier.id, heat.id], 'autofix': False,
+                })
+        last_dummy = (index, heat)
+
     consecutive, short = [], []
     for assignment, first, second, minimum in competitor_intervals(ordered_heats):
         gap = second - first
