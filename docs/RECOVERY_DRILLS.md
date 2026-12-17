@@ -82,8 +82,15 @@ contract gate separate:
 ```
 
 The ordinary dependency remains STRATHMARK commit
-`da5c44d07311b226c1e9842104477efaf61253fa`. No consumer pin, profile authority,
-prediction algorithm or official shadow-mark writer is changed by this lab.
+`c382b3f4e719a8621a373e3fa2ec2400bdb9ecd4`, as pinned in `requirements.txt`.
+The R08 fixture repair changes no consumer pin, profile authority,
+prediction algorithm or official shadow-mark writer.
+
+The [December 17 R08 rehearsal](evidence/shadow-delivery-20261217.md) passed all
+12 checks and cleanup against disposable PostgreSQL. Its fixture assigns only
+the synthetic judge to the new shadow tournament before real authorization runs;
+the other users retain their original scopes. This is local process/restore
+evidence against a controlled receiver, not remote or production qualification.
 
 ## Transaction and evidence boundaries
 
