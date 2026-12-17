@@ -14,6 +14,7 @@ from recovery_drills.scenarios import check, submit, verify_values
 SYNC = """async (remove) => {
   const queue = window.ProAmOfflineQueue;
   const entry = queue.read()[0];
+  if (!entry) return {ok:false, code:'missing_entry'};
   try {
     const outcome = await queue.syncEntry(entry, window.ProAmOfflineContext);
     if (remove) await queue.removeVerified(outcome.entry, outcome.data.receipt);
@@ -152,19 +153,47 @@ def run_browser(lab, result):
             check(result, 'newer server score rejects stale browser payload', conflict.get('code'), 'scoring_state_changed')
             check(result, 'conflicted entry remains in persistent browser queue',
                   page.evaluate('() => window.ProAmOfflineQueue.read()[0].request_id'), queued)
+            # Preserve a digest and the binding fields only. Never pass the
+            # first judge's payload or replay credentials to a second account.
+            fingerprint = page.evaluate('() => window.ProAmOfflineQueue.read()[0].payload_sha256')
+            check(result, 'queued payload has a SHA-256 fingerprint',
+                  isinstance(fingerprint, str) and len(fingerprint) == 64)
+            binding = page.evaluate("""() => {
+                const {issuer_user_id,issuer_role,tournament_id,schedule_fingerprint,queued_at}
+                    = window.ProAmOfflineQueue.read()[0];
+                return {issuer_user_id,issuer_role,tournament_id,schedule_fingerprint,queued_at};
+            }""")
             context.clear_cookies()
             expired = page.evaluate(SYNC, True)
             check(result, 'expired authenticated session cannot drain queued scores', expired.get('code'), 'session_required')
             login('otherjudge')
             page.goto(lab.url + f'/scoring/1/heat/{heats[1]}/enter')
-            wrong = page.evaluate(SYNC, True)
-            check(result, 'wrong logged-in browser user cannot replay', wrong['ok'], False)
-            check(result, 'wrong-user failure retains queue', page.evaluate('() => window.ProAmOfflineQueue.read().length'), 1)
+            check(result, 'another judge sees no entries belonging to the issuer',
+                  page.evaluate('() => window.ProAmOfflineQueue.read().length'), 0)
+            wrong = page.evaluate("""async (binding) => {
+                try {
+                    await window.ProAmOfflineQueue.syncEntry(binding, window.ProAmOfflineContext);
+                    return 'accepted';
+                } catch(error) { return error.code || error.name; }
+            }""", binding)
+            check(result, 'wrong logged-in browser user cannot replay', wrong, 'issuer_mismatch')
+            context.clear_cookies()
+            login('judge')
+            page.goto(lab.url + '/scoring/1/offline-ops')
+            wait('window.ProAmOfflineQueue && window.ProAmOfflineContext')
+            check(result, 'original judge recovers the same pending request and payload',
+                  page.evaluate("""() => {
+                      const q = window.ProAmOfflineQueue;
+                      return Promise.all(q.read().map(async e => [
+                          e.request_id, await q.payloadFingerprint(e.payload, e.tournament_id, e.heat_id)
+                      ]));
+                  }"""),
+                  [[queued, fingerprint]])
             stale = page.evaluate("""async () => {
                 try {
                     const entry=window.ProAmOfflineQueue.read()[0];
                     await window.ProAmOfflineQueue.syncEntry(entry, {...window.ProAmOfflineContext,
-                        issuer_user_id:entry.issuer_user_id, schedule_fingerprint:'stale-synthetic-package'});
+                        schedule_fingerprint:'stale-synthetic-package'});
                     return 'accepted';
                 } catch(error) { return error.code; }
             }""")
