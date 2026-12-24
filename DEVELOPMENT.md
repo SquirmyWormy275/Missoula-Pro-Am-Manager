@@ -546,7 +546,7 @@ run-owned disposable clone survives cleanup.
 Set a repository-local GitHub-linked identity once per checkout:
 
 ```powershell
-git config --local user.name SquirmyWormy275
+git config --local user.name akaper275
 git config --local user.email alex.j.kaper@gmail.com
 ```
 

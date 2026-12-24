@@ -339,7 +339,7 @@ def test_installed_contract_rehearsal_executes_status_and_idempotent_numeric_out
         "_installed_distribution_provenance",
         lambda: {
             "commit_id": verifier.EXPECTED_STRATHMARK_COMMIT,
-            "direct_url": "https://github.com/SquirmyWormy275/STRATHMARK",
+            "direct_url": "https://github.com/akaper275/STRATHMARK",
             "distribution_path": "isolated-unit-test",
         },
     )

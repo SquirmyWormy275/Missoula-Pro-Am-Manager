@@ -7,4 +7,4 @@
 # The last FastAPI for Python 3.10 imported deprecated opentelemetry._logs.
 # Keep the verifier on the tested API version with deprecations still fatal.
 fastapi==0.168.2
-strathmark[api] @ git+https://github.com/SquirmyWormy275/STRATHMARK@c382b3f4e719a8621a373e3fa2ec2400bdb9ecd4
+strathmark[api] @ git+https://github.com/akaper275/STRATHMARK@c382b3f4e719a8621a373e3fa2ec2400bdb9ecd4
