@@ -57,7 +57,7 @@ def configure_payouts(tournament_id: int, event_id: int):
 
         if action == 'apply_template':
             tpl_id = request.form.get('template_id', type=int)
-            if engine.apply_payout_template(event, tpl_id):
+            if tpl_id is not None and engine.apply_payout_template(event, tpl_id):
                 flash('Template applied.', 'success')
             else:
                 flash('Template not found.', 'error')
@@ -67,8 +67,11 @@ def configure_payouts(tournament_id: int, event_id: int):
 
         if action == 'delete_template':
             tpl_id = request.form.get('template_id', type=int)
-            engine.delete_payout_template(tpl_id)
-            flash('Template deleted.', 'success')
+            if tpl_id is not None:
+                engine.delete_payout_template(tpl_id)
+                flash('Template deleted.', 'success')
+            else:
+                flash('Template not found.', 'error')
             return redirect(url_for(
                 'scoring.configure_payouts', tournament_id=tournament_id, event_id=event_id,
             ))
@@ -215,10 +218,14 @@ def tournament_payout_manager(tournament_id: int):
             return _payout_redirect()
 
         if action == 'clear_event':
-            eid = request.form.get('event_id', type=int)
-            ev = Event.query.filter_by(
-                id=eid, tournament_id=tournament_id, event_type='pro',
-            ).first()
+            clear_eid = request.form.get('event_id', type=int)
+            ev = (
+                Event.query.filter_by(
+                    id=clear_eid, tournament_id=tournament_id, event_type='pro',
+                ).first()
+                if clear_eid is not None
+                else None
+            )
             if ev:
                 if ev.uses_payouts_for_state:
                     flash(
@@ -254,8 +261,11 @@ def tournament_payout_manager(tournament_id: int):
 
         if action == 'delete_template':
             tpl_id = request.form.get('template_id', type=int)
-            engine.delete_payout_template(tpl_id)
-            flash('Template deleted.', 'success')
+            if tpl_id is not None:
+                engine.delete_payout_template(tpl_id)
+                flash('Template deleted.', 'success')
+            else:
+                flash('Template not found.', 'error')
             return _payout_redirect()
 
         if action == 'save_template':

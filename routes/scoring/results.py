@@ -63,7 +63,7 @@ def next_incomplete_event(tournament_id: int):
 def event_results(tournament_id: int, event_id: int):
     tournament = db.get_or_404(Tournament, tournament_id)
     event = _event_for_tournament_or_404(tournament_id, event_id)
-    heats = event.heats.order_by(Heat.heat_number, Heat.run_number).all()
+    heats = Heat.query.filter_by(event_id=event.id).order_by(Heat.heat_number, Heat.run_number).all()
     results = event.get_results_sorted()
     payout_templates = PayoutTemplate.query.order_by(PayoutTemplate.name).all()
     throwoff_pending = engine.pending_throwoffs(event) if event.is_axe_throw_cumulative else []

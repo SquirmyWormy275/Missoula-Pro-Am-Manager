@@ -297,14 +297,15 @@ def check_spillover_integration(ctx: PreflightContext) -> list[dict[str, Any]]:
             continue
         if event.name in DAY_SPLIT_EVENT_NAMES:
             spillover_heats = (
-                event.heats
-                .filter_by(run_number=2)
+                Heat.query
+                .filter_by(event_id=event.id, run_number=2)
                 .order_by(Heat.heat_number, Heat.id)
                 .all()
             )
         else:
             spillover_heats = (
-                event.heats
+                Heat.query
+                .filter_by(event_id=event.id)
                 .order_by(Heat.run_number, Heat.heat_number, Heat.id)
                 .all()
             )

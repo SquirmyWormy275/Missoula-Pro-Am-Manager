@@ -187,7 +187,7 @@ def offline_ops(tournament_id: int):
     if not _current_user_can_score_tournament(tournament_id):
         abort(403)
     tournament = db.get_or_404(Tournament, tournament_id)
-    events = tournament.events.order_by(Event.name).all()
+    events = Event.query.filter_by(tournament_id=tournament.id).order_by(Event.name).all()
     event_directory = {e.id: {'name': e.display_name, 'type': e.event_type} for e in events}
     offline_manifest, offline_context = _offline_manifest(tournament_id)
     return render_template(
