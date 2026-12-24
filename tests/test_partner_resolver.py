@@ -15,8 +15,6 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import pytest
-
 from services.partner_resolver import (
     _first_token_alphanum,
     _norm_alphanum,

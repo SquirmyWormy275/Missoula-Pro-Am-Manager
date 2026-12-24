@@ -13,7 +13,6 @@ import pytest
 from database import db
 from models import (
     CompetitorExternalIdentity,
-    ShadowHandicapRun,
     ShadowReceiptRevision,
     ShadowSettlementOutbox,
     WoodConfig,

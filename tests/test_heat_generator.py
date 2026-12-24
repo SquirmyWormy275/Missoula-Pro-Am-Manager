@@ -9,8 +9,6 @@ Run:  pytest tests/test_heat_generator.py -v
 """
 from types import SimpleNamespace
 
-import pytest
-
 from services.heat_generator import (
     _advance_snake_index,
     _build_partner_units,

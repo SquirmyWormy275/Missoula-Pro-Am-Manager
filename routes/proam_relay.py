@@ -23,7 +23,6 @@ from services.flight_builder import (
 from services.proam_relay import (
     RelayStateConflict,
     compute_team_health,
-    create_proam_relay_event,
     get_proam_relay,
     relay_payout_summary,
 )

@@ -19,7 +19,6 @@ import pytest
 from tests.conftest import (
     make_college_competitor,
     make_event,
-    make_pro_competitor,
     make_team,
     make_tournament,
     seat_roster,

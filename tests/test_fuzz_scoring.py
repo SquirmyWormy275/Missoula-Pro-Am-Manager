@@ -3,7 +3,6 @@ Fuzz and edge-case tests for the scoring engine and gear sharing parser.
 
 Uses pytest.mark.parametrize for broad coverage without external libraries.
 """
-import json
 import os
 
 import pytest

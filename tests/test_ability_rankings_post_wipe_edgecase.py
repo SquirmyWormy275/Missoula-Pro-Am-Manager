@@ -16,7 +16,6 @@ cannot leak between tests via the shared module-scoped app fixture.
 
 import json
 import os
-import tempfile
 
 import pytest
 

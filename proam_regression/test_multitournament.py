@@ -27,7 +27,6 @@ or any schema this app has had. The live id hazard is the pro/college axis
 multi-tournament defect.
 """
 
-import json
 
 import pytest
 import rig

@@ -243,7 +243,7 @@ class TestMultipleLhInSameHeat:
 class TestLhFlightContentionWarning:
     def test_warning_populated_when_multiple_lh_heats_in_one_flight(self, db_session):
         """When flight builder can't spread LH heats, get_last_lh_flight_warnings returns rows."""
-        from models import Event, Heat
+        from models import Heat
         from services.flight_builder import (
             build_pro_flights,
             get_last_lh_flight_warnings,

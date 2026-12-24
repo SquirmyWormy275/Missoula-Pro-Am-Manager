@@ -26,7 +26,6 @@ from services.schedule_generation import (
     FLIGHT_COUNT_MAX,
     FLIGHT_COUNT_MIN,
     FLIGHT_SIZING_DEFAULTS,
-    FLIGHT_SIZING_MODE_COUNT,
     FLIGHT_SIZING_MODE_MINUTES,
     MINUTES_PER_FLIGHT_MAX,
     MINUTES_PER_FLIGHT_MIN,
@@ -46,10 +45,10 @@ from services.schedule_generation import (
     read_flight_sizing_config as _read_flight_sizing_config,
 )
 from services.schedule_generation import (
-    resolve_num_flights as _resolve_num_flights_from_persisted_config,
+    resolve_num_flights as _resolve_num_flights_from_persisted_config,  # noqa: F401
 )
 
-from . import _build_pro_flights_if_possible, _max_per_heat, scheduling_bp
+from . import _max_per_heat, scheduling_bp
 from .spillover_feedback import flash_spillover_result, spillover_result_payload
 
 

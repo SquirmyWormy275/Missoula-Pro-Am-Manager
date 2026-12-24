@@ -3,7 +3,6 @@ Event configuration routes: event_list, setup_events, day_schedule, apply_saturd
 and all event-setup helper functions.
 """
 
-import json
 import os as _os
 import re
 
@@ -13,8 +12,7 @@ from flask_login import current_user
 import config
 import strings as text
 from database import db
-from models import Event, Flight, Heat, HeatAssignment, ShadowHandicapRun, Tournament
-from models.competitor import CollegeCompetitor, ProCompetitor
+from models import Event, Flight, Heat, ShadowHandicapRun, Tournament
 from services.audit import log_action
 from services.cache_invalidation import invalidate_tournament_caches
 from services.flight_builder import (
@@ -29,14 +27,8 @@ from services.schedule_generation import (
 )
 
 from . import (
-    _build_assignment_details,
     _build_pro_flights_if_possible,
-    _build_signup_rows,
-    _competitor_entered_event,
     _is_list_only_event,
-    _load_competitor_lookup,
-    _normalize_name,
-    _resolve_partner_name,
     _signed_up_competitors,
     scheduling_bp,
 )
@@ -90,7 +82,6 @@ def _resolve_num_flights_from_form(tournament, form):
     from .flights import (
         FLIGHT_COUNT_MIN,
         FLIGHT_SIZING_DEFAULTS,
-        FLIGHT_SIZING_MODE_COUNT,
         FLIGHT_SIZING_MODE_MINUTES,
         MINUTES_PER_FLIGHT_MAX,
         MINUTES_PER_FLIGHT_MIN,

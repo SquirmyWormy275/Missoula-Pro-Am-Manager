@@ -17,7 +17,6 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from models import (
     CompetitorExternalIdentity,
-    Event,
     EventResult,
     ShadowContextObservation,
     ShadowHandicapRun,

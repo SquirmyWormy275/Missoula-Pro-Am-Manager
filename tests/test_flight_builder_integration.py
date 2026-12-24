@@ -15,8 +15,6 @@ Requirements:
     pytest (pip install pytest)
     All app dependencies installed.
 """
-import json
-from collections import defaultdict
 
 import pytest
 from sqlalchemy.exc import IntegrityError
@@ -242,7 +240,7 @@ class TestFlightBuilderBuild:
 
     def test_builds_flights_and_assigns_heats(self, db_session):
         """Build flights for a standard show -- all heats get assigned to flights."""
-        from models import Flight, Heat
+        from models import Heat
         from services.flight_builder import FlightBuilder
 
         data = _seed_standard_show(db_session)
@@ -358,7 +356,7 @@ class TestFlightBuilderBuild:
         """When num_flights is None, the builder uses 8 heats per flight."""
         import math
 
-        from models import Flight, Heat
+        from models import Heat
         from services.flight_builder import FlightBuilder
 
         data = _seed_standard_show(db_session)
@@ -448,7 +446,7 @@ class TestFlightBuilderSpillover:
 
     def test_college_overflow_integrated_into_pro_flights(self, db_session):
         """College Saturday overflow events get placed into existing pro flights."""
-        from models import Flight, Heat
+        from models import Heat
         from services.flight_builder import FlightBuilder
 
         data = _seed_standard_show(db_session)
@@ -1464,7 +1462,7 @@ class TestBuildProFlights:
 
     def test_end_to_end_creates_flights(self, db_session):
         """build_pro_flights creates Flight records and assigns heats."""
-        from models import Flight, Heat
+        from models import Flight
         from services.flight_builder import build_pro_flights
 
         data = _seed_standard_show(db_session)

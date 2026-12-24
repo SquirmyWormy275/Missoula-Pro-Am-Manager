@@ -15,7 +15,6 @@ Tests:
 Run:
     pytest tests/test_school_captain_deep.py -v
 """
-import json
 import os
 
 import pytest

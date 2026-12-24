@@ -5,14 +5,10 @@ locking, name validation, and EventResult calculation edge cases.
 Run:
     pytest tests/test_model_json_safety.py -v
 """
-import json
-import time
 from datetime import timedelta
-from unittest.mock import patch
 
 import pytest
 
-from database import db as _db
 from services.time_utils import utc_now_naive
 from tests.conftest import (
     make_college_competitor,

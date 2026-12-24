@@ -16,8 +16,6 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import pytest
-
 from services.flight_builder import _score_ordering
 
 

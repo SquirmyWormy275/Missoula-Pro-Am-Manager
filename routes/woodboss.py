@@ -10,6 +10,7 @@ Uses HMAC token validation instead of login.
 URL prefix: /woodboss  (both blueprints share the same prefix)
 """
 from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, url_for
+from flask_login import current_user
 
 import services.woodboss as woodboss_svc
 from database import db
@@ -55,13 +56,19 @@ def config_form(tid):
     op_cfg = configs.get(woodboss_svc.LOG_OP_KEY)
     cookie_cfg = configs.get(woodboss_svc.LOG_COOKIE_KEY)
 
-    # All tournaments (for copy-from dropdown), excluding current
+    # All accessible tournaments (for copy-from dropdown), excluding current
     all_tournaments = (
         Tournament.query
         .order_by(Tournament.year.desc(), Tournament.name)
         .all()
     )
-    other_tournaments = [t for t in all_tournaments if t.id != tid]
+    other_tournaments = [
+        t for t in all_tournaments
+        if t.id != tid and (
+            not getattr(current_user, 'is_authenticated', False)
+            or current_user.can_access_tournament(t.id)
+        )
+    ]
 
     import config as app_config
     presets = woodboss_svc.get_all_presets()
@@ -215,6 +222,9 @@ def copy_from(tid):
     if source_tid == tid:
         flash('Cannot copy from the same tournament.', 'warning')
         return redirect(url_for('woodboss.config_form', tid=tid))
+
+    if getattr(current_user, 'is_authenticated', False) and not current_user.can_access_tournament(source_tid):
+        abort(403)
 
     source = db.session.get(Tournament, source_tid)
     if not source:
@@ -400,7 +410,12 @@ def lottery(tid):
 
 @woodboss_bp.route('/history')
 def history():
-    history_data = woodboss_svc.get_history_report()
+    scoped_tid = (
+        getattr(current_user, 'tournament_id', None)
+        if getattr(current_user, 'is_authenticated', False)
+        else None
+    )
+    history_data = woodboss_svc.get_history_report(tournament_id=scoped_tid)
     return render_template('woodboss/history.html', history=history_data)
 
 

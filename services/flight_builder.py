@@ -773,7 +773,6 @@ def _optimize_heat_order(all_heats: list, heats_per_flight: int = 8,
     if not all_heats:
         return []
 
-    from collections import defaultdict
 
     # Each run finishes in heat order before the next run.
     event_queues: dict[int, list] = defaultdict(list)

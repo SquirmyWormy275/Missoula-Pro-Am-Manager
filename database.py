@@ -19,7 +19,7 @@ def init_db(app):
     migrate.init_app(app, db)
     migration_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'migrations')
     # Import all models to register them with SQLAlchemy
-    from models import (
+    from models import (  # noqa: F401
         AuditLog,
         BackgroundJob,
         CollegeCompetitor,

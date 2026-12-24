@@ -9,13 +9,16 @@ import json
 import logging
 from datetime import date
 
-from flask import Blueprint, flash, redirect, request, url_for
+from flask import Blueprint, abort, flash, redirect, request, url_for
+from flask_login import current_user
 
 from database import db
 from models.competitor import CollegeCompetitor, ProCompetitor
 from models.event import Event, EventResult
 from models.team import Team
 from models.tournament import Tournament
+from routes.auth import _safe_redirect_target
+from services import synthetic_data as syn
 
 logger = logging.getLogger(__name__)
 
@@ -23,31 +26,6 @@ demo_bp = Blueprint('demo', __name__)
 
 DEMO_PREFIX = '[DEMO] '
 DEMO_TOURNAMENT_NAME = f'{DEMO_PREFIX}Missoula Pro-Am'
-
-
-# ---------------------------------------------------------------------------
-# Synthetic data (inlined from tests/fixtures/synthetic_data.py)
-# ---------------------------------------------------------------------------
-
-def _load_synthetic():
-    """Import synthetic data from the test fixtures module."""
-    import importlib
-    import os
-    import sys
-
-    # Ensure the tests directory is importable
-    project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    tests_dir = os.path.join(project_root, 'tests')
-    if tests_dir not in sys.path:
-        sys.path.insert(0, tests_dir)
-
-    # Force reimport to get fresh data
-    mod_name = 'fixtures.synthetic_data'
-    if mod_name in sys.modules:
-        del sys.modules[mod_name]
-
-    mod = importlib.import_module(mod_name)
-    return mod
 
 
 def _map_event_name_to_config(event_name, event_type, gender):
@@ -102,13 +80,14 @@ def _map_event_name_to_config(event_name, event_type, gender):
 @demo_bp.route('/generate', methods=['POST'])
 def generate():
     """Create a full demo tournament with all synthetic data."""
-    syn = _load_synthetic()
+    if getattr(current_user, 'is_authenticated', False) and getattr(current_user, 'tournament_id', None) is not None:
+        abort(403)
 
     # Prevent duplicate demo tournaments
     existing = Tournament.query.filter(Tournament.name.like(f'{DEMO_PREFIX}%')).first()
     if existing:
         flash('A demo tournament already exists. Clear it first.', 'warning')
-        return redirect(request.referrer or url_for('main.judge_dashboard'))
+        return redirect(_safe_redirect_target(request.referrer) or url_for('main.judge_dashboard'))
 
     try:
         # --- Tournament ---
@@ -353,7 +332,7 @@ def generate():
         logger.exception('Failed to generate demo data')
         flash(f'Failed to generate demo data: {e}', 'error')
 
-    return redirect(request.referrer or url_for('main.judge_dashboard'))
+    return redirect(_safe_redirect_target(request.referrer) or url_for('main.judge_dashboard'))
 
 
 # ---------------------------------------------------------------------------
@@ -363,11 +342,14 @@ def generate():
 @demo_bp.route('/clear', methods=['POST'])
 def clear():
     """Remove all demo tournaments and their cascaded data."""
+    if getattr(current_user, 'is_authenticated', False) and getattr(current_user, 'tournament_id', None) is not None:
+        abort(403)
+
     try:
         demos = Tournament.query.filter(Tournament.name.like(f'{DEMO_PREFIX}%')).all()
         if not demos:
             flash('No demo tournaments found.', 'info')
-            return redirect(request.referrer or url_for('main.judge_dashboard'))
+            return redirect(_safe_redirect_target(request.referrer) or url_for('main.judge_dashboard'))
 
         count = 0
         for tournament in demos:
@@ -434,4 +416,4 @@ def clear():
         logger.exception('Failed to clear demo data')
         flash(f'Failed to clear demo data: {e}', 'error')
 
-    return redirect(request.referrer or url_for('main.judge_dashboard'))
+    return redirect(_safe_redirect_target(request.referrer) or url_for('main.judge_dashboard'))

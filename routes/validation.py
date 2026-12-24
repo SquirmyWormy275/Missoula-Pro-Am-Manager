@@ -1,14 +1,11 @@
 """
 Routes for validation and data integrity checks.
 """
-from flask import Blueprint, jsonify, render_template, request
+from flask import Blueprint, jsonify, render_template
 
 from database import db
 from models import Tournament
 from services.validation import (
-    CollegeCompetitorValidator,
-    ProCompetitorValidator,
-    TeamValidator,
     TournamentValidator,
     validate_tournament,
 )

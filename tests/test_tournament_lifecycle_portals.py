@@ -16,7 +16,6 @@ Tests:
 Run:
     pytest tests/test_tournament_lifecycle_portals.py -v
 """
-import json
 import os
 
 import pytest

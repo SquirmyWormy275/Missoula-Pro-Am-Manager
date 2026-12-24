@@ -20,7 +20,6 @@ import json
 import logging
 import os
 from datetime import date
-from typing import Optional
 
 from database import db
 from services.time_utils import utc_now_naive

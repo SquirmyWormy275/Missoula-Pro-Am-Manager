@@ -14,7 +14,6 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy.orm.exc import StaleDataError
 
-from database import db
 from database import db as _db
 
 # ---------------------------------------------------------------------------

@@ -8,11 +8,9 @@ and group gear sharing operations.
 Run:
     pytest tests/test_gear_sharing_advanced.py -v
 """
-import json
 
 import pytest
 
-from database import db as _db
 from tests.conftest import (
     make_event,
     make_heat,

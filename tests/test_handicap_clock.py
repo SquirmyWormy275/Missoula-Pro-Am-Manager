@@ -20,7 +20,7 @@ from tests.test_scoring_recalculation import app, tournament  # noqa: F401
     ((58, 46, 31), (1, 2, 2)),
 ])
 def test_raw_timer_submission_uses_common_finish_and_persists_reports(
-        db_session, auth_client, tournament, durations, positions):
+        db_session, auth_client, tournament, durations, positions):  # noqa: F811
     event = make_event(db_session, tournament, 'Underhand', is_handicap=True,
                        stand_type='underhand', payouts={'1': 100, '2': 50, '3': 25})
     competitors = [make_pro_competitor(db_session, tournament, name)
@@ -54,7 +54,7 @@ def test_raw_timer_submission_uses_common_finish_and_persists_reports(
         assert f'{duration:.2f}s' in report.get_data(as_text=True)
 
 
-def test_finalized_live_feed_keeps_recorded_placements(db_session, tournament):
+def test_finalized_live_feed_keeps_recorded_placements(db_session, tournament):  # noqa: F811
     """Reading a previously finalized event must not decide its winners again."""
     event = make_event(db_session, tournament, 'Underhand', is_handicap=True,
                        stand_type='underhand')

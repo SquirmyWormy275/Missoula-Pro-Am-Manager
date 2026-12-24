@@ -1,43 +1,19 @@
 """Minimal REST API endpoints for schedules, standings, and results."""
-import json
-import threading
-import time
 from collections import defaultdict
-from datetime import datetime
-from decimal import Decimal
 
-from flask import Blueprint, Response, current_app, jsonify, stream_with_context
-
-from database import db
-from services.time_utils import utc_now_naive
-
-
-def _json_default(obj):
-    """JSON encoder fallback for types the stdlib encoder doesn't handle.
-
-    Decimal appears in payload dicts because EventResult.points_awarded and
-    related columns are Numeric (Phase 1B migration) — json.dumps raises
-    TypeError on Decimal without this. Flask's own jsonify handles Decimal
-    via DefaultJSONProvider, but the SSE stream path uses raw json.dumps.
-    """
-    if isinstance(obj, Decimal):
-        return float(obj)
-    if isinstance(obj, datetime):
-        return obj.isoformat()
-    raise TypeError(f'Object of type {obj.__class__.__name__} is not JSON serializable')
-
-from flask import request
+from flask import Blueprint, current_app, jsonify, request
 
 # One shared extension exists before route decoration; missing dependencies fail closed.
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from flask_login import current_user
 
+from database import db
 from models import Event, EventResult, Heat, Team, Tournament
 from models.competitor import ProCompetitor
 from services.handicap_export import build_chopping_rows
-from services.report_cache import get as cache_get
 from services.report_cache import get_or_compute as cache_get_or_compute
+from services.time_utils import utc_now_naive
 
 api_bp = Blueprint('api', __name__)
 

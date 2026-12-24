@@ -218,7 +218,6 @@ def test_email_admin_only_doc_allowed_for_admin(
     import uuid as _uuid
 
     from models.user import User
-    from services import email_delivery
     from tests.test_email_delivery import _FakeSMTP
     admin = User(username=f"ha_admin_{_uuid.uuid4().hex[:8]}", role="admin")
     admin.set_password("pw")

@@ -27,7 +27,6 @@ Run with: pytest tests/test_pg_migration_safety.py -v
 
 import ast
 import importlib.util
-import os
 import re
 from pathlib import Path
 

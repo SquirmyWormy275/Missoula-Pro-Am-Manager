@@ -5,28 +5,21 @@ English is the fallback language for any untranslated key.
 """
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Mapping
 from copy import deepcopy
-from pathlib import Path
 
 from flask import has_request_context, session
 
 DEFAULT_LANGUAGE = 'en'
 
-# Public languages are shown to all users in the language switcher.
+# Supported UI languages shown in the language switcher.
 PUBLIC_LANGUAGES = {
     'en': 'English',
     'ru': 'Русский',
 }
 
-# Restricted languages are shown only to judges and admins.
-RESTRICTED_LANGUAGES = {
-    'arp': 'Northern Arapaho',
-}
-
-SUPPORTED_LANGUAGES = {**PUBLIC_LANGUAGES, **RESTRICTED_LANGUAGES}
+SUPPORTED_LANGUAGES = dict(PUBLIC_LANGUAGES)
 
 ENGLISH = {
     'NAV': {
@@ -70,7 +63,6 @@ ENGLISH = {
         'payouts_saved': 'Payouts configured successfully!',
         'language_changed': 'Language changed to {language}.',
         'invalid_language': 'Invalid language selection.',
-        'arapaho_restricted': 'Arapaho mode is available only in Judge/Admin mode.',
         'shadow_cutoff_required': 'Choose the exclusive UTC prediction cutoff date.',
         'shadow_field_prepared': 'Shadow field snapshot prepared. Review the preflight summary.',
         'shadow_prepare_first': 'Prepare a shadow field snapshot first.',
@@ -127,85 +119,9 @@ ENGLISH = {
         'register_competitors': 'Register Competitors',
         'go_to_pro_dashboard': 'Go to Pro Dashboard',
         'language_english': 'English',
-        'language_arapaho': 'Northern Arapaho',
         'language_russian': 'Russian',
     },
 }
-
-# Verified from arapaho-dictionary1.pdf (dictionary entries for HOME, LANGUAGE,
-# COMPETITION, COLLEGE, FRIDAY, SATURDAY).
-ARAPAHO_OVERRIDES = {
-    'NAV': {
-        'home': "beyeihi'",
-        'college': "tesco'ouutou3eino'oowu'",
-    },
-    'COMPETITION': {
-        'college_title': "tesco'ouutou3eino'oowu' hoonoyoo3etiit",
-        'pro_title': "Pro hoonoyoo3etiit",
-        'college_day': "neh'eheiniisi'",
-        'pro_day': "hooxobeti'",
-    },
-    'FLASH': {
-        'language_changed': "Heenetiit nih'ookuuni3i' {language}.",
-    },
-    'UI': {
-        'language': "Hinono'eitiit, Bee3osohoot",
-        'home': "beyeihi'",
-        'college': "tesco'ouutou3eino'oowu'",
-        'year': 'cec',
-        'college_competitors': "tesco'ouutou3eino'oowu' hineniteeno'",
-        'pro_competitors': "Pro hineniteeno'",
-        'language_english': 'English',
-        'language_arapaho': 'Northern Arapaho',
-    },
-}
-
-# Dictionary-backed phrase substitutions used for full-page translation
-# in Arapaho mode. Unknown terms intentionally remain English for safety.
-ARAPAHO_VERIFIED_PHRASES = {
-    'Language': "Hinono'eitiit, Bee3osohoot",
-    'Home': "beyeihi'",
-    'Homepage': "niiheyoo niihenehiitono",
-    'Arapaho': "hinono'ei'",
-    'Arapaho Tribe': "hinono'eiteen",
-    'College Competition': "tesco'ouutou3eino'oowu' hoonoyoo3etiit",
-    'Competition': 'hoonoyoo3etiit',
-    'Friday': "neh'eheiniisi'",
-    'Saturday': "hooxobeti'",
-    'School': "neyei3eino'oowu'",
-    'Create': "ceebii'ootiit",  # dictionary entry: CREATE
-    'Save': "hee'neetouhunoo",  # dictionary entry: SAVE
-    'Search': "nootiiho'",  # dictionary entry: SEARCH
-    'Error': 'nontoot',
-    'Day': "hiisi'",
-    'Week': "niiseti'",
-    'Month': 'biikousiis',
-    'Year': 'cec',
-    'Person': "Hinono'eino",
-    'People': "hineniteeno'",
-    'Country': "Hinono'eino' Biito'owu'",
-    'Man': 'hinen',
-    'Woman': 'hisei',
-    'Pay': 'honoontoone3en',
-    'Score': "3eneiikuu3ei'it",
-    'Who': "henee'eeno'",
-    'What': 'heeyou',
-    'What will you do?': 'heetoustoo',
-    'Where': 'tootiinoo',
-    'Where at?': 'tootiinoo',
-    'Store': "hootooneeno'oowu'",
-    'Town': "woteeniihi'",
-    'Movie': "ce'iskuu3oo",
-    'Spring': "beenii'owuuni'",
-    'Easter': "ce'koheiniisi'",
-    'April': "benii'owuusiis",
-    'Why?': 'nohtou',
-    'Doctor': 'notoniheihii',
-    'Teacher': 'neyei3eibeihii',
-    'Boss': 'niinookoonit',
-}
-
-_GLOSSARY_FILE = Path(__file__).with_name('arapaho_glossary.json')
 
 # ---------------------------------------------------------------------------
 # Russian
@@ -252,7 +168,6 @@ RUSSIAN_OVERRIDES = {
         'payouts_saved': 'Выплаты успешно настроены!',
         'language_changed': 'Язык изменён на {language}.',
         'invalid_language': 'Неверный выбор языка.',
-        'arapaho_restricted': 'Режим арапахо доступен только для судей и администраторов.',
     },
     'UI': {
         'language': 'Язык',
@@ -295,7 +210,6 @@ RUSSIAN_OVERRIDES = {
         'register_competitors': 'Зарегистрировать участников',
         'go_to_pro_dashboard': 'Профессиональная панель',
         'language_english': 'Английский',
-        'language_arapaho': 'Северный Арапахо',
         'language_russian': 'Русский',
     },
 }
@@ -544,7 +458,6 @@ RUSSIAN_PHRASES = {
     'Thursday': 'Четверг',
     # ── Language names ─────────────────────────────────────────────────────
     'English': 'Английский',
-    'Northern Arapaho': 'Северный Арапахо',
     'Russian': 'Русский',
     # ── College-specific ───────────────────────────────────────────────────
     'College Day': 'День колледжа',
@@ -580,7 +493,6 @@ def _merge_nested(base: dict, overrides: dict) -> dict:
 
 TRANSLATIONS = {
     'en': ENGLISH,
-    'arp': _merge_nested(ENGLISH, ARAPAHO_OVERRIDES),
     'ru': _merge_nested(ENGLISH, RUSSIAN_OVERRIDES),
 }
 
@@ -627,32 +539,7 @@ def _replace_phrase_case_insensitive(text_value: str, source: str, target: str) 
     return pattern.sub(target, text_value)
 
 
-def _load_custom_glossary() -> dict[str, str]:
-    """
-    Load user-approved glossary overrides.
-    File format: {"English phrase": "Northern Arapaho phrase"}
-    """
-    if not _GLOSSARY_FILE.exists():
-        return {}
-    try:
-        raw = json.loads(_GLOSSARY_FILE.read_text(encoding='utf-8'))
-    except (OSError, json.JSONDecodeError):
-        return {}
-    if not isinstance(raw, dict):
-        return {}
-    clean = {}
-    for key, value in raw.items():
-        if isinstance(key, str) and isinstance(value, str) and key.strip() and value.strip():
-            clean[key.strip()] = value.strip()
-    return clean
-
-
 def _phrase_map(lang_code: str) -> dict[str, str]:
-    if lang_code == 'arp':
-        # User glossary wins over built-ins for community-approved phrasing.
-        merged = dict(ARAPAHO_VERIFIED_PHRASES)
-        merged.update(_load_custom_glossary())
-        return merged
     if lang_code == 'ru':
         return dict(RUSSIAN_PHRASES)
     return {}

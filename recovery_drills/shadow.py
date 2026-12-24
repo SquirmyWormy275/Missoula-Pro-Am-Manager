@@ -17,7 +17,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from recovery_drills.ownership import digest, process_identity, publish, stop_process, wait_until
+from recovery_drills.ownership import publish, wait_until
 from recovery_drills.scenarios import check, restore, same_state, stop_app
 
 

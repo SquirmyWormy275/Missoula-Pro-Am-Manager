@@ -6,7 +6,16 @@ import logging
 import os
 import time
 
-from flask import Blueprint, flash, jsonify, redirect, render_template, request, session, url_for
+from flask import (
+    Blueprint,
+    abort,
+    flash,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    url_for,
+)
 from sqlalchemy import text as sql_text
 
 import strings as text
@@ -52,7 +61,6 @@ def health():
         try:
             from alembic.config import Config as AlembicConfig
             from alembic.script import ScriptDirectory
-            from flask_migrate import current as alembic_current
             migration_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'migrations')
             alembic_cfg = AlembicConfig()
             alembic_cfg.set_main_option('script_location', migration_dir)
@@ -97,8 +105,9 @@ def health_diag():
       - CSP nonce + HSTS state from current request
       - Migration head + current revision
 
-    No auth required — the response contains no secrets, only boolean
-    yes/no flags. The actual SECRET_KEY value is never exposed.
+    Judge/admin authentication is required (enforced by MANAGEMENT_BLUEPRINTS
+    in app.py). The response contains no secrets, only boolean yes/no flags;
+    the actual SECRET_KEY value is never exposed.
 
     Use this to debug "why is HSTS missing on prod" or "why isn't
     STRATHMARK running" without needing Railway dashboard access.
@@ -167,15 +176,6 @@ def health_diag():
     })
 
 
-def _can_access_arapaho_mode() -> bool:
-    endpoint = request.endpoint or ''
-    if endpoint.startswith('portal.') or endpoint == 'main.index':
-        return False
-    if not getattr(current_user, 'is_authenticated', False):
-        return False
-    return bool(getattr(current_user, 'is_judge', False) or getattr(current_user, 'is_admin', False))
-
-
 def _safe_redirect_target(target: str | None):
     """Only allow local relative redirects."""
     from routes.auth import _safe_redirect_target as safe_target
@@ -204,10 +204,21 @@ def index():
 @main_bp.route('/judge')
 def judge_dashboard():
     """Judge dashboard - show active tournament or tournament selection."""
-    tournaments = Tournament.query.order_by(Tournament.year.desc()).all()
-    active_tournament = Tournament.query.filter(
+    scoped_tid = (
+        getattr(current_user, 'tournament_id', None)
+        if getattr(current_user, 'is_authenticated', False)
+        else None
+    )
+    query = Tournament.query
+    if scoped_tid is not None:
+        query = query.filter_by(id=scoped_tid)
+    tournaments = query.order_by(Tournament.year.desc()).all()
+    active_query = Tournament.query.filter(
         Tournament.status.in_(TournamentStatus.ACTIVE_STATUSES)
-    ).first()
+    )
+    if scoped_tid is not None:
+        active_query = active_query.filter_by(id=scoped_tid)
+    active_tournament = active_query.first()
 
     return render_template('dashboard.html',
                            tournaments=tournaments,
@@ -217,31 +228,7 @@ def judge_dashboard():
 @main_bp.route('/language/<lang_code>')
 def set_language(lang_code):
     """Update UI language and return user to the previous page."""
-    current_lang = text.get_language()
-    now_ts = time.time()
-    lock_until = session.get('arapaho_language_lock_until')
-    if isinstance(lock_until, (int, float)) and now_ts >= lock_until:
-        session.pop('arapaho_language_lock_until', None)
-        lock_until = None
-
-    if (
-        current_lang == 'arp'
-        and lang_code != 'arp'
-        and isinstance(lock_until, (int, float))
-        and now_ts < lock_until
-    ):
-        remaining = int(lock_until - now_ts)
-        flash(f"Northern Arapaho mode is locked for {remaining} more seconds.", 'warning')
-        text.set_language('arp')
-        next_page = _safe_redirect_target(request.args.get('next'))
-        return redirect(next_page or url_for('main.index'))
-
-    if lang_code == 'arp' and not _can_access_arapaho_mode():
-        text.set_language('en')
-        flash(text.FLASH['arapaho_restricted'], 'warning')
-    elif text.set_language(lang_code):
-        if current_lang == 'en' and lang_code == 'arp':
-            session['arapaho_language_lock_until'] = now_ts + 410
+    if text.set_language(lang_code):
         flash(
             text.FLASH['language_changed'].format(language=text.get_language_name(lang_code)),
             'success'
@@ -256,6 +243,9 @@ def set_language(lang_code):
 @main_bp.route('/tournament/new', methods=['GET', 'POST'])
 def new_tournament():
     """Create a new tournament."""
+    if getattr(current_user, 'is_authenticated', False) and getattr(current_user, 'tournament_id', None) is not None:
+        abort(403)
+
     if request.method == 'POST':
         name = request.form.get('name', 'Missoula Pro Am')
         try:
@@ -324,7 +314,6 @@ def tournament_setup(tournament_id):
     existing_config = _get_existing_event_config(tournament)
 
     # Prize money tab data
-    from models.payout_template import PayoutTemplate
     from services import scoring_engine as engine
     pro_events_payout = (Event.query
                          .filter_by(tournament_id=tournament_id, event_type='pro')
@@ -880,7 +869,6 @@ def ops_dashboard(tid):
     # Scratched competitors that still have completed EventResults
     event_ids = [ev.id for ev in all_events]
     if event_ids:
-        from models.competitor import CollegeCompetitor, ProCompetitor
         scratched_college_ids = [
             c.id for c in tournament.college_competitors.filter_by(status='scratched').all()
         ]

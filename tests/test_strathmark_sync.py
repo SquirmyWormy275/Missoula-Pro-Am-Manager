@@ -13,7 +13,6 @@ Requirements:
     pytest (pip install pytest)
     All app dependencies installed.
 """
-import json
 import os
 from unittest.mock import MagicMock, patch
 
@@ -520,7 +519,6 @@ class TestEnrollProCompetitor:
     @patch('services.strathmark_sync.pd', create=True)
     def test_successful_enrollment(self, mock_pd, mock_push, db_session, tournament):
         """Enrollment generates ID, calls push_competitors, stores strathmark_id."""
-        import importlib
 
         import services.strathmark_sync as mod
 
@@ -558,7 +556,6 @@ class TestEnrollProCompetitor:
         comp = _make_pro(db_session, tournament, 'Alex Kaper', 'M')
 
         # Force ImportError when trying to import strathmark
-        import sys
         with patch.dict('sys.modules', {'strathmark': None}):
             result = enroll_pro_competitor(comp)
 

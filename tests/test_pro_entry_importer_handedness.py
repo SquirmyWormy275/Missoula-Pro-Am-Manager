@@ -19,7 +19,6 @@ from __future__ import annotations
 from pathlib import Path
 
 import openpyxl
-import pytest
 
 from services.pro_entry_importer import compute_review_flags, parse_pro_entries
 

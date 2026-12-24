@@ -41,9 +41,37 @@ def _safe_redirect_target(target: str | None):
     return target
 
 
+def _default_staff_tournament_id(user: User) -> int | None:
+    """Resolve the default tournament ID for non-judge operational staff."""
+    if user.tournament_id is not None:
+        assigned = db.session.get(Tournament, user.tournament_id)
+        return assigned.id if assigned is not None else None
+    from config import TournamentStatus
+
+    active = (
+        Tournament.query.filter(Tournament.status.in_(TournamentStatus.ACTIVE_STATUSES))
+        .order_by(Tournament.year.desc(), Tournament.id.desc())
+        .first()
+    )
+    if active is not None:
+        return active.id
+    latest = Tournament.query.order_by(Tournament.year.desc(), Tournament.id.desc()).first()
+    return latest.id if latest is not None else None
+
+
 def _role_default_redirect(user: User):
-    if user.is_judge or user.can_register or user.can_score:
+    if user.is_judge:
         return url_for('main.judge_dashboard')
+    if user.can_score:
+        tid = _default_staff_tournament_id(user)
+        if tid is not None:
+            return url_for('scheduling.event_list', tournament_id=tid)
+        return url_for('portal.index')
+    if user.can_register:
+        tid = _default_staff_tournament_id(user)
+        if tid is not None:
+            return url_for('registration.college_registration', tournament_id=tid)
+        return url_for('portal.index')
     if user.is_competitor:
         return url_for('portal.competitor_dashboard')
     if user.tournament_id:

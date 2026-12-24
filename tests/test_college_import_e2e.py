@@ -4,7 +4,6 @@ End-to-end tests for college entry form import using realistic synthetic data.
 Tests process_college_entry_form() with multi-team schools,
 gear sharing notes, partner extraction, and validation constraints.
 """
-import json
 import os
 import tempfile
 
@@ -15,7 +14,7 @@ os.environ.setdefault('SECRET_KEY', 'test-secret')
 os.environ.setdefault('WTF_CSRF_ENABLED', 'False')
 
 from database import db as _db
-from tests.fixtures.synthetic_data import COLLEGE_GEAR_NOTES, COLLEGE_TEAMS
+from tests.fixtures.synthetic_data import COLLEGE_TEAMS
 
 
 @pytest.fixture(scope='module')
@@ -143,7 +142,6 @@ class TestCollegeImportMultiTeam:
     """Test importing a school with multiple teams (CMC has A, B, C)."""
 
     def test_import_three_teams(self, db_session):
-        from models.team import Team
         from services.excel_io import process_college_entry_form
         tournament = _make_tournament(db_session)
 
@@ -229,7 +227,6 @@ class TestCollegeImportValidation:
         the min-per-gender check fires, invalid_teams >= 1. If the importer
         doesn't find a valid header, it may raise ValueError or return 0 teams.
         """
-        from models.team import Team
         from services.excel_io import process_college_entry_form
         tournament = _make_tournament(db_session)
 
@@ -253,7 +250,6 @@ class TestCollegeImportValidation:
 
     def test_oversized_team_members_counted(self, db_session):
         """A team with 10 members should have all members imported."""
-        from models.team import Team
         from services.excel_io import process_college_entry_form
         tournament = _make_tournament(db_session)
 

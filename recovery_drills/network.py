@@ -1,11 +1,9 @@
 """Enter only a new loopback-only namespace; never change the host network."""
 from __future__ import annotations
 
-import os
 import socket
 import subprocess
 import sys
-from pathlib import Path
 
 
 def isolated():

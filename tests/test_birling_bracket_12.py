@@ -10,10 +10,7 @@ in tests/fixtures/synthetic_data.py (12 competitors each).
 
 Run:  pytest tests/test_birling_bracket_12.py -v
 """
-import math
 from unittest.mock import MagicMock
-
-import pytest
 
 from services.birling_bracket import BirlingBracket
 from tests.conftest import patched_bracket_deps

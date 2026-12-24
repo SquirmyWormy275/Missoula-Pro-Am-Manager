@@ -5,7 +5,6 @@ import json
 
 from flask import flash, jsonify, redirect, render_template, request, session, url_for
 
-import config
 from database import db
 from models import Tournament
 from services.audit import log_action
@@ -41,8 +40,6 @@ def preflight_check(tournament_id):
     tournament = db.get_or_404(Tournament, tournament_id)
     if request.method == 'POST':
         tournament = lock_tournament_schedule(tournament)
-    from services.flight_builder import integrate_college_spillover_into_flights
-    from services.partner_matching import auto_assign_pro_partners
     from services.preflight import build_preflight_report
 
     session_key = f'schedule_options_{tournament_id}'

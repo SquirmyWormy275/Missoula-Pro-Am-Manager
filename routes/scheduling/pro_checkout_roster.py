@@ -11,7 +11,7 @@ from __future__ import annotations
 from flask import render_template
 
 from database import db
-from models import Event, Tournament
+from models import Tournament
 from services.print_catalog import record_print
 from services.print_response import weasyprint_or_html
 from services.time_utils import utc_now_naive

@@ -5,9 +5,7 @@ Verifies that calculate_positions() awards correct placement points,
 team standings match expected totals, individual standings rank correctly,
 and tied competitors receive identical positions and points.
 """
-import pytest
 
-import config
 from database import db
 from tests.conftest import (
     make_college_competitor,

@@ -20,14 +20,11 @@ import json
 import pytest
 
 from database import db
-from database import db as _db
 from tests.conftest import (
-    make_college_competitor,
     make_event,
     make_event_result,
     make_heat,
     make_pro_competitor,
-    make_team,
     make_tournament,
 )
 

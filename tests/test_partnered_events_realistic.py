@@ -4,7 +4,6 @@ Tests for partnered event scoring with realistic data from synthetic_data.py.
 Covers Double Buck, Jack & Jill, Partnered Axe Throw (pro), and college
 Double Buck F with DQ handling.
 """
-import json
 import os
 
 import pytest

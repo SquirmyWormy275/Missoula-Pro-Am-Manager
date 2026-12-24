@@ -7,7 +7,6 @@ into the ProCompetitor table.
 import json
 import logging
 import os
-import uuid
 from datetime import datetime
 
 logger = logging.getLogger(__name__)

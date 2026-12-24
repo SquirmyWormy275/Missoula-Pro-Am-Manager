@@ -908,7 +908,6 @@ class TestPresetRoundtrip:
     def test_atomic_write_survives_simulated_crash(self, tmp_preset_file):
         """M6 — partial write via .tmp + os.replace keeps the live file
         readable even if an in-progress write never finishes."""
-        import json
 
         from services.woodboss import get_all_presets, save_custom_preset
         save_custom_preset('round-one', {'blocks': {'species': 'Pine'}})

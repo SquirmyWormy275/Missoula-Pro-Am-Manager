@@ -4,9 +4,7 @@ undo, throw-off resolution, bulk CSV import, payout templates, and next-event na
 """
 from __future__ import annotations
 
-import csv
 import hashlib
-import io
 import json
 import os
 from datetime import datetime, timedelta, timezone
@@ -24,7 +22,6 @@ from flask import (
     render_template,
     request,
     session,
-    stream_with_context,
     url_for,
 )
 from flask_login import current_user, login_required
@@ -71,7 +68,6 @@ _OFFLINE_ASSET_FILENAMES = (
     'vendor/bootstrap/js/bootstrap.bundle.min.js',
     'css/theme.css',
     'img/favicon.svg',
-    'img/flag_of_arapaho_nation.svg',
     'img/missoula-pro-am-logo.png',
     'offline_queue.js',
     'js/offline_queue_shared.js',
@@ -126,7 +122,9 @@ def _scoring_csrf_error(_error):
             400,
         )
     flash('Your session expired for security. Please try that action again.', 'warning')
-    return redirect(request.referrer or request.path or '/')
+    from routes.auth import _safe_redirect_target
+    target = _safe_redirect_target(request.referrer) or request.path or '/'
+    return redirect(target)
 
 
 def _current_user_id() -> int | None:
@@ -370,373 +368,6 @@ def _existing_results(event: Event, competitor_ids: list[int]) -> dict:
 # ---------------------------------------------------------------------------
 # Core heat result saver
 # ---------------------------------------------------------------------------
-
-def _parse_dual_timer(comp_id: int, run_suffix: str, invalid: list) -> tuple:
-    """Parse t1_{run_suffix}_{cid} and t2_{run_suffix}_{cid} form fields.
-
-    run_suffix is 'run1' or 'run2'.
-
-    Returns (t1, t2, average) — all None when both fields are absent or empty.
-    Returns (t1, None, None) or (None, t2, None) when only one field is present
-    (the caller treats this as a 'partial' entry that should not finalize).
-    Records (comp_id, raw) into invalid for any non-numeric input.
-
-    Phase 2 of the V2.8.0 scoring fix.  Every timed event in this codebase
-    (college and pro, single-run AND dual-run) takes two judge stopwatch
-    readings per physical run.  The average becomes the run's "scored time"
-    that flows into the existing run1_value / run2_value / result_value
-    fields, preserving all downstream scoring code paths.
-    """
-    raw_t1 = request.form.get(f't1_{run_suffix}_{comp_id}')
-    raw_t2 = request.form.get(f't2_{run_suffix}_{comp_id}')
-
-    def _try_parse(raw):
-        if raw is None or raw == '':
-            return None
-        try:
-            val = float(raw)
-        except (TypeError, ValueError):
-            invalid.append((comp_id, raw))
-            return None
-        # Negative times/distances are physically impossible. Treat them as
-        # invalid so the submission is rejected rather than silently storing
-        # a nonsense value. Zero is allowed (e.g., Hard Hit zero-hits row).
-        if val < 0:
-            invalid.append((comp_id, raw))
-            return None
-        return val
-
-    t1 = _try_parse(raw_t1)
-    t2 = _try_parse(raw_t2)
-
-    if t1 is not None and t2 is not None:
-        return (t1, t2, (t1 + t2) / 2.0)
-    return (t1, t2, None)
-
-
-def _save_heat_results_submission(tournament_id: int, heat: Heat, event: Event) -> dict:
-    """Parse posted form data, validate, and write EventResult rows."""
-    competitor_ids = [int(cid) for cid in heat.get_competitors()]
-
-    # Optimistic lock check
-    posted_version = request.form.get('heat_version', type=int)
-    if posted_version is None or posted_version != heat.version_id:
-        return {
-            'ok': False, 'category': 'error',
-            'message': 'This heat changed in another session. Reload and re-enter results.',
-            'redirect_url': url_for('scoring.enter_heat_results',
-                                    tournament_id=tournament_id, heat_id=heat.id),
-            'status_code': 409,
-        }
-
-    result_by_comp = _existing_results(event, competitor_ids)
-    comp_lookup = _competitor_lookup(event, competitor_ids)
-    changes = 0
-    invalid = []
-    # True for events that use the dual-judge timer entry path.  Hard-Hit
-    # primary score (hits) stays single-input per PLAN_REVIEW.md A1
-    # scope-reduction; triple-run axe throw is also single-input per throw.
-    is_dual_timer_event = (
-        event.scoring_type in ('time', 'distance')
-        and not event.requires_triple_runs
-    )
-
-    try:
-        for comp_id in competitor_ids:
-            status = request.form.get(f'status_{comp_id}', 'completed')
-
-            # -- parse primary result --
-            # Path A: dual-judge timer entry (Phase 2 of V2.8.0).
-            # Used for any timed/distance event whose primary metric comes
-            # from two judge stopwatches that get averaged.  Covers BOTH
-            # single-run events (Pro Underhand, College Single Buck, etc.)
-            # AND dual-run events (Speed Climb, Chokerman, Caber Toss).
-            #
-            # Path B (else branch below): legacy single-input path.
-            # Hard-Hit primary score, axe throw triple-run, and any future
-            # non-timed event still use one input field.
-            if is_dual_timer_event:
-                # Determine which run pair to read based on heat run_number.
-                run_suffix = 'run2' if (event.requires_dual_runs and heat.run_number == 2) else 'run1'
-                t1, t2, average = _parse_dual_timer(comp_id, run_suffix, invalid)
-
-                # Skip rows with no input at all (judge hasn't entered this competitor yet).
-                if t1 is None and t2 is None:
-                    continue
-
-                # -- get or create result row --
-                result = result_by_comp.get(comp_id)
-                if not result:
-                    comp = comp_lookup.get(comp_id)
-                    result = EventResult(
-                        event_id=event.id,
-                        competitor_id=comp_id,
-                        competitor_type=event.event_type,
-                        competitor_name=comp.display_name if comp else f'Unknown ({comp_id})',
-                    )
-                    db.session.add(result)
-                    result_by_comp[comp_id] = result
-
-                # Store raw timer readings on the new Phase 1 columns.
-                if run_suffix == 'run1':
-                    result.t1_run1 = t1
-                    result.t2_run1 = t2
-                else:
-                    result.t1_run2 = t1
-                    result.t2_run2 = t2
-
-                # Compute the run's "scored value" (average) and write it
-                # into the existing run1_value / run2_value / result_value
-                # fields so all downstream scoring code paths see the same
-                # plumbing they always have.  When only one timer is present,
-                # we leave the run value untouched and force status='partial'
-                # so finalization is blocked until the second timer arrives.
-                if average is not None:
-                    if event.requires_dual_runs:
-                        if heat.run_number == 1:
-                            result.run1_value = average
-                        else:
-                            result.run2_value = average
-                        result.calculate_best_run(event.scoring_order)
-                    else:
-                        result.result_value = average
-                        # For single-run events, also populate run1_value so
-                        # tiebreak_metric() and any other reader that looks
-                        # at run1_value sees a consistent value.
-                        result.run1_value = average
-                else:
-                    # Partial entry — only one timer was filled in.  Mark the
-                    # row partial so calculate_positions() (which filters on
-                    # status == 'completed') excludes it from ranking.
-                    if status == 'completed':
-                        status = 'partial'
-
-            elif event.requires_triple_runs:
-                # Triple-run events (axe throw) — single input per throw.
-                raw = request.form.get(f'result_{comp_id}')
-                if not raw:
-                    continue
-                try:
-                    parsed = float(raw)
-                except (TypeError, ValueError):
-                    invalid.append((comp_id, raw))
-                    continue
-                if parsed < 0:
-                    invalid.append((comp_id, raw))
-                    continue
-
-                # -- get or create result row --
-                result = result_by_comp.get(comp_id)
-                if not result:
-                    comp = comp_lookup.get(comp_id)
-                    result = EventResult(
-                        event_id=event.id,
-                        competitor_id=comp_id,
-                        competitor_type=event.event_type,
-                        competitor_name=comp.display_name if comp else f'Unknown ({comp_id})',
-                    )
-                    db.session.add(result)
-                    result_by_comp[comp_id] = result
-
-                run_slot = request.form.get(f'run_slot_{comp_id}', '1')
-                if run_slot == '2':
-                    result.run2_value = parsed
-                elif run_slot == '3':
-                    result.run3_value = parsed
-                else:
-                    result.run1_value = parsed
-                # Also pick up additional run slots submitted together
-                for slot, field in [('2', f'result2_{comp_id}'), ('3', f'result3_{comp_id}')]:
-                    raw2 = request.form.get(field)
-                    if raw2:
-                        try:
-                            v = float(raw2)
-                            if slot == '2':
-                                result.run2_value = v
-                            else:
-                                result.run3_value = v
-                        except (TypeError, ValueError):
-                            pass
-                result.calculate_cumulative_score()
-
-            else:
-                # Path B: legacy single-input.  Hard-Hit primary score (hits)
-                # is the only event type left here after Phase 2.
-                raw = request.form.get(f'result_{comp_id}')
-                if not raw:
-                    continue
-                try:
-                    parsed = float(raw)
-                except (TypeError, ValueError):
-                    invalid.append((comp_id, raw))
-                    continue
-
-                # -- get or create result row --
-                result = result_by_comp.get(comp_id)
-                if not result:
-                    comp = comp_lookup.get(comp_id)
-                    result = EventResult(
-                        event_id=event.id,
-                        competitor_id=comp_id,
-                        competitor_type=event.event_type,
-                        competitor_name=comp.display_name if comp else f'Unknown ({comp_id})',
-                    )
-                    db.session.add(result)
-                    result_by_comp[comp_id] = result
-
-                result.result_value = parsed
-
-            # -- tiebreak value (Hard-Hit events) --
-            if event.is_hard_hit:
-                raw_tb = request.form.get(f'tiebreak_{comp_id}')
-                if raw_tb:
-                    try:
-                        result.tiebreak_value = float(raw_tb)
-                    except (TypeError, ValueError):
-                        pass
-
-            result.status = status
-
-            # Capture free-text reason for non-completion statuses.
-            # The form always posts reason_{cid}; we only persist it when the
-            # status is one of scratched/dnf/dq, otherwise clear it so stale
-            # reasons don't linger from an earlier edit.
-            raw_reason = (request.form.get(f'reason_{comp_id}') or '').strip()
-            if status in ('scratched', 'dnf', 'dq'):
-                result.status_reason = raw_reason or None
-            else:
-                result.status_reason = None
-
-            # Audit: log if result already existed (edit scenario)
-            if result.id:
-                log_action('score_edited', 'event_result', result.id,
-                           {'event_id': event.id, 'heat_id': heat.id,
-                            'new_value': result.result_value,
-                            'judge_user_id': _current_user_id()})
-                # If event was previously finalized, reset finalization
-                if event.is_finalized:
-                    event.is_finalized = False
-                    event.status = 'in_progress'
-
-            changes += 1
-
-        if changes == 0:
-            return {
-                'ok': False, 'category': 'warning',
-                'message': 'No result values were entered; heat remains pending.',
-                'redirect_url': url_for('scoring.enter_heat_results',
-                                        tournament_id=tournament_id, heat_id=heat.id),
-                'status_code': 400,
-            }
-
-        heat.status = 'completed'
-        # Release edit lock on successful save
-        heat.release_lock(_current_user_id() or 0)
-
-        # Auto-finalize when all heats in event are complete (both runs for
-        # dual-run events).
-        #
-        # Phase 4 (V2.8.0): wrap auto-finalize in a savepoint so that if
-        # calculate_positions() raises (e.g., a database constraint trips),
-        # we roll back to the pre-finalize state but KEEP the heat results
-        # the judge just entered.  Without the savepoint, a finalize crash
-        # would either lose the heat results (rollback everything) or leave
-        # the cache half-updated (commit anyway).  Neither is acceptable.
-        all_heats_complete = all(h.status == 'completed' for h in event.heats.all())
-        finalize_failed = False
-        if all_heats_complete:
-            try:
-                with db.session.begin_nested():
-                    engine.calculate_positions(event)
-            except Exception as exc:
-                # Roll back the savepoint only — the outer transaction (heat
-                # results) is still alive and will commit below.
-                import logging as _logging
-                _logging.getLogger(__name__).error(
-                    'auto-finalize failed for event %s: %s', event.id, exc
-                )
-                # Make sure the event is in a coherent state: not finalized.
-                event.is_finalized = False
-                event.status = 'in_progress'
-                finalize_failed = True
-
-        log_action('heat_results_saved', 'heat', heat.id,
-                   {'event_id': event.id, 'result_updates': changes,
-                    'judge_user_id': _current_user_id()})
-        db.session.commit()
-
-    except StaleDataError:
-        db.session.rollback()
-        return {
-            'ok': False, 'category': 'warning',
-            'message': 'These scores were updated by another judge while you were entering results. '
-                       'Please reload to see the latest values before saving again.',
-            'redirect_url': url_for('scoring.enter_heat_results',
-                                    tournament_id=tournament_id, heat_id=heat.id),
-            'status_code': 409,
-        }
-    except IntegrityError:
-        db.session.rollback()
-        return {
-            'ok': False, 'category': 'error',
-            'message': 'A database constraint was violated while saving results. '
-                       'Check for duplicate entries and try again.',
-            'redirect_url': url_for('scoring.enter_heat_results',
-                                    tournament_id=tournament_id, heat_id=heat.id),
-            'status_code': 409,
-        }
-
-    invalidate_tournament_caches(tournament_id)
-
-    # Store undo token in session (30-second window)
-    session[f'undo_heat_{heat.id}'] = {
-        'heat_id': heat.id,
-        'event_id': event.id,
-        'heat_version': heat.version_id,
-        'result_versions': {
-            str(result.id): result.version_id
-            for result in EventResult.query.filter(
-                EventResult.event_id == event.id,
-                EventResult.competitor_id.in_(competitor_ids),
-                EventResult.competitor_type == event.event_type,
-            ).all()
-        },
-        'saved_at': datetime.now(timezone.utc).isoformat(),
-    }
-
-    # Phase 4 (V2.8.0): if auto-finalize raised, the heat results were saved
-    # but the points were not awarded.  Surface this loudly so the judge knows
-    # to retry from the event results page.
-    if finalize_failed:
-        return {
-            'ok': True, 'category': 'warning',
-            'message': ('Heat saved, but auto-finalization failed. The event '
-                        'results page will let you retry — your timer values '
-                        'are safe.'),
-            'redirect_url': url_for('scoring.event_results',
-                                    tournament_id=tournament_id, event_id=event.id),
-            'status_code': 200,
-            'undo_heat_id': heat.id,
-        }
-
-    if invalid:
-        return {
-            'ok': True, 'category': 'warning',
-            'message': f"Heat saved with {len(invalid)} invalid value(s) skipped.",
-            'redirect_url': url_for('scoring.event_results',
-                                    tournament_id=tournament_id, event_id=event.id),
-            'status_code': 200,
-            'undo_heat_id': heat.id,
-        }
-    return {
-        'ok': True, 'category': 'success',
-        'message': text.FLASH['heat_saved'],
-        'redirect_url': url_for('scoring.event_results',
-                                tournament_id=tournament_id, event_id=event.id),
-        'status_code': 200,
-        'undo_heat_id': heat.id,
-    }
-
 
 # Route-level shim: keep HTTP details here while the scoring workflow lives in
 # services.scoring_workflow for direct testing outside request handlers.
@@ -2510,12 +2141,13 @@ def repair_points(tournament_id):
             for team in teams:
                 team.recalculate_points()
         db.session.commit()
-    except Exception as exc:
+    except Exception:
         db.session.rollback()
         import logging as _logging
-        _logging.getLogger(__name__).error('repair_points failed for tournament %s: %s',
-                                           tournament_id, exc)
-        return jsonify({'ok': False, 'message': f'Repair failed: {exc}'}), 500
+        _logging.getLogger(__name__).exception(
+            'repair_points failed for tournament %s', tournament_id
+        )
+        return jsonify({'ok': False, 'message': 'Repair failed due to an internal error.'}), 500
 
     invalidate_tournament_caches(tournament_id)
     log_action('points_cache_rebuilt', 'tournament', tournament_id, {

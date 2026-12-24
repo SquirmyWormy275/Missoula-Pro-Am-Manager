@@ -19,8 +19,6 @@ import os
 import sqlite3
 from unittest.mock import MagicMock, patch
 
-import pytest
-
 
 def _create_valid_sqlite(path):
     connection = sqlite3.connect(path)

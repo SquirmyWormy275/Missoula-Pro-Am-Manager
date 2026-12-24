@@ -2,10 +2,8 @@
 from __future__ import annotations
 
 import concurrent.futures
-import hashlib
 import io
 import json
-import os
 import signal
 import subprocess
 import sys
@@ -17,7 +15,7 @@ from pathlib import Path
 import psycopg2
 
 from recovery_drills.lab import Client, score_payload
-from recovery_drills.ownership import Refused, digest, publish, stop_process, wait_until
+from recovery_drills.ownership import Refused, digest, publish, wait_until
 from recovery_drills.scenarios import (
     accepted,
     check,
@@ -233,7 +231,6 @@ def background_crash(lab, result):
 
 
 def code_rollback(lab, result):
-    from recovery_drills.lab import ROOT
     from recovery_drills.scenarios import stop_app
     client = Client(lab)
     client.login()

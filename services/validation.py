@@ -7,11 +7,11 @@ Provides comprehensive validation for:
 - Competitor data (required fields)
 - Heat assignments (stand constraints, gear sharing)
 """
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List
 
 import config
 from database import db
-from models import Event, Heat, HeatAssignment, Tournament
+from models import Event, Heat, HeatAssignment
 from models.competitor import CollegeCompetitor, ProCompetitor
 from models.team import Team
 from services.gear_sharing import competitors_share_gear_for_event
