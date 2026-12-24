@@ -7,7 +7,6 @@ Routes:
 """
 
 import hmac
-import json
 import logging
 from functools import wraps
 

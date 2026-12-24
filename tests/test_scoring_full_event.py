@@ -5,8 +5,6 @@ Verifies that calculate_positions() produces correct position ordering,
 handles DQs, highest_wins events, partnered events, CSV import with DQ
 entries, distance format parsing, and tie handling.
 """
-import csv
-import io
 
 import pytest
 

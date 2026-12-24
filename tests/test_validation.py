@@ -10,8 +10,6 @@ Run:  pytest tests/test_validation.py -v
 """
 from types import SimpleNamespace
 
-import pytest
-
 from services.validation import (
     CollegeCompetitorValidator,
     ProCompetitorValidator,

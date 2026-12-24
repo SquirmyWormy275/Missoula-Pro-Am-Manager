@@ -1347,7 +1347,6 @@ def pro_gear_parse_confirm(tournament_id):
     tournament = lock_tournament_schedule(db.get_or_404(Tournament, tournament_id))
     from services.gear_sharing import (
         build_parse_review,
-        normalize_person_name,
         sync_all_gear_for_competitor,
     )
     all_pro_comps = ProCompetitor.query.filter_by(

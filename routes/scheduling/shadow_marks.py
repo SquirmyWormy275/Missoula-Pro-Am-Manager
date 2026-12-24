@@ -27,7 +27,6 @@ from services.shadow_context import (
 from services.shadow_handicap_state import ShadowConcurrencyError, transition_shadow_run
 from services.shadow_operator import (
     ShadowIssueBlocked,
-    ShadowReviewError,
     build_shadow_operator_view,
     build_shadow_schedule_fingerprint,
     issue_shadow_sheet,

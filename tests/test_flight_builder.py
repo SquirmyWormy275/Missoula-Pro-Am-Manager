@@ -9,10 +9,7 @@ Run:  pytest tests/test_flight_builder.py -v
 import json
 from types import SimpleNamespace
 
-import pytest
-
 from services.flight_builder import (
-    _CONFLICTING_STANDS,
     _STAND_CONFLICT_GAP,
     EVENT_SPACING_TIERS,
     MIN_HEAT_SPACING,

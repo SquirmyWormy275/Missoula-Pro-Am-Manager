@@ -20,7 +20,6 @@ import logging
 from typing import Optional
 
 from flask import (
-    abort,
     flash,
     redirect,
     render_template,

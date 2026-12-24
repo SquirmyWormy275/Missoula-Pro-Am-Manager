@@ -50,10 +50,7 @@ ignore = [
     "E501",  # line-too-long — many existing strings are long
     "E702",  # multiple-statements-on-one-line-semicolon
     "E711",  # comparison-to-none — pre-existing in 1 spot
-    "E722",  # bare-except — pre-existing in 3 spots
     "E741",  # ambiguous-variable-name
-    "F401",  # unused-import — Flask/SQLAlchemy use side-effect imports; auto-removal is unsafe
-    "F811",  # redefined-while-unused — same risk
     "F841",  # unused-variable — common in test fixtures
 ]
 
@@ -65,7 +62,5 @@ ignore = [
 # Sub-module imports MUST come after scheduling_bp and shared helpers are
 # defined — this is intentional to avoid circular imports.
 "routes/scheduling/__init__.py" = ["E402"]
-# api.py defines a custom JSON encoder before imports; import_routes.py
-# has logging setup before imports.  Both are intentional.
-"routes/api.py" = ["E402"]
+# import_routes.py has logging setup before imports.
 "routes/import_routes.py" = ["E402"]

@@ -9,7 +9,6 @@ Usage:
 from __future__ import annotations
 
 import os
-import re
 import sys
 from pathlib import Path
 
@@ -71,17 +70,13 @@ def main() -> int:
 def run_qa(app) -> None:
     from database import db
     from models import (
-        CollegeCompetitor,
         Event,
-        EventResult,
         PrintEmailLog,
         PrintTracker,
         ProCompetitor,
-        Team,
         Tournament,
     )
     from models.user import User
-    from services import print_catalog
 
     # ----------------------------------------------------------------------
     # Seed

@@ -9,8 +9,6 @@ Run:  pytest tests/test_handicap_export.py -v
 """
 from types import SimpleNamespace
 
-import pytest
-
 from services.handicap_export import _normalized, is_chopping_event
 
 # ---------------------------------------------------------------------------

@@ -15,11 +15,10 @@ import gc
 import json
 import threading
 import time
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
-from database import db
 from database import db as _db
 
 # ---------------------------------------------------------------------------

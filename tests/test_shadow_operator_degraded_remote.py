@@ -4,7 +4,7 @@ from tests.test_shadow_operator_workflow import calculated_run  # noqa: F401
 
 
 def test_calculated_sheet_remains_visible_when_shadow_service_is_unconfigured(
-    calculated_run,
+    calculated_run,  # noqa: F811
     auth_client,
     monkeypatch,
 ):

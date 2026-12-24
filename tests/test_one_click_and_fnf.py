@@ -12,7 +12,6 @@ Run:
     pytest tests/test_one_click_and_fnf.py -v
 """
 
-import json
 import os
 
 import pytest
@@ -595,7 +594,7 @@ class TestFNFPerEventStandOverride:
     def test_generate_heats_respects_new_cap(self, app, auth_client):
         """Integration: set stands=3 on Pro 1-Board with 9 competitors,
         POST action=generate_heats, expect ceil(9/3)=3 heats sized ≤3."""
-        from models import Event, Heat, ProCompetitor, Tournament
+        from models import Event, Heat, ProCompetitor
 
         with app.app_context():
             t = _make_tournament(_db.session, name="Stand Override Run")

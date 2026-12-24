@@ -1,5 +1,4 @@
 """The synthetic harness must fail closed before touching any unowned target."""
-import copy
 import json
 import os
 import signal

@@ -25,7 +25,6 @@ from . import (
     _is_list_only_event,
     _load_competitor_lookup,
     _max_per_heat,
-    _signed_up_competitors,
     scheduling_bp,
 )
 

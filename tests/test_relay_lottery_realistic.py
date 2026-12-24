@@ -8,7 +8,6 @@ insufficient-pool validation, competitor replacement, and result recording.
 
 Run:  pytest tests/test_relay_lottery_realistic.py -v
 """
-import json
 
 import pytest
 

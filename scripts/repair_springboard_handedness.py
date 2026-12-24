@@ -53,7 +53,6 @@ def repair(tournament_id: int, xlsx_path: str, dry_run: bool = False) -> dict:
         Dict summarising the repair: flag_updates, heat_regenerations,
         skipped_events, unmatched_emails, errors.
     """
-    from database import db
     from models import Event, Heat, ProCompetitor, Tournament
     from services.pro_entry_importer import parse_pro_entries
 

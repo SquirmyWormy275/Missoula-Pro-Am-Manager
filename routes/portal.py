@@ -1203,7 +1203,6 @@ def competitor_my_results(tournament_id, competitor_type, competitor_id):
     entered_events = [event_by_id[eid] for eid in sorted(entered_event_ids) if eid in event_by_id]
 
     # Heat assignments — find heats containing this competitor
-    from sqlalchemy import text as _text
 
     from models import Heat as _Heat
     my_heats = []

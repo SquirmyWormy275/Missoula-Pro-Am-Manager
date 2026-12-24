@@ -13,7 +13,7 @@ import json
 import math
 
 from database import db
-from models import Event, EventResult, Heat, HeatAssignment
+from models import Event, EventResult
 from models.competitor import ProCompetitor
 
 

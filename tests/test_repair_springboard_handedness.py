@@ -15,11 +15,9 @@ Run:  pytest tests/test_repair_springboard_handedness.py -v
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import openpyxl
-import pytest
 
 from scripts.repair_springboard_handedness import repair
 from tests.conftest import (

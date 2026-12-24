@@ -11,11 +11,8 @@ end-to-end.
 import json
 import types
 
-import pytest
-
 from tests.conftest import (
     make_event,
-    make_flight,
     make_heat,
     make_pro_competitor,
     make_tournament,

@@ -4,8 +4,6 @@ from __future__ import annotations
 import io
 import os
 import re
-import tempfile
-import uuid
 from unittest.mock import MagicMock, patch
 
 import pytest

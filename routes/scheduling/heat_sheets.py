@@ -2,7 +2,7 @@
 Heat sheet and day schedule print routes, plus schedule hydration helpers.
 """
 
-from flask import redirect, render_template, session, url_for
+from flask import render_template, session
 
 import config
 from config import DAY_SPLIT_EVENT_NAMES

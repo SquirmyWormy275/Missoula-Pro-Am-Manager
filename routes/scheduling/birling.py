@@ -7,7 +7,7 @@ then record match results to advance competitors through the bracket.
 """
 from functools import wraps
 
-from flask import abort, flash, jsonify, redirect, render_template, request, url_for
+from flask import abort, flash, redirect, render_template, request, url_for
 from markupsafe import Markup, escape
 from sqlalchemy.orm.exc import StaleDataError
 

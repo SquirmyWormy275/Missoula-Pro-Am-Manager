@@ -12,10 +12,7 @@ require the scoring engine to interact with real model objects.
 
 Run:  pytest tests/test_axe_throw_qualifiers.py -v
 """
-import json
-from unittest.mock import MagicMock, patch
 
-import pytest
 
 from tests.conftest import (
     make_college_competitor,

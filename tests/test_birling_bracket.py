@@ -6,7 +6,7 @@ the adapter and database session are mocked here so no database is needed.
 
 Run:  pytest tests/test_birling_bracket.py -v
 """
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import pytest
 

@@ -16,7 +16,6 @@ Run:
     pytest tests/test_pro_event_fees.py -v
 """
 
-import json
 import os
 
 import pytest

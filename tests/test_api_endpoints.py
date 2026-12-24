@@ -6,12 +6,10 @@ Tests the read-only REST API at /api/public/tournaments/<tid>/*.
 Run:
     pytest tests/test_api_endpoints.py -v
 """
-import json
 import os
 
 import pytest
 
-from database import db as _db
 from tests.conftest import (
     make_college_competitor,
     make_event,

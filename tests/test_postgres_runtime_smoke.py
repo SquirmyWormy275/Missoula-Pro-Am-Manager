@@ -12,7 +12,6 @@ import os
 import pytest
 from sqlalchemy import event as sa_event
 
-from database import db
 from database import db as _db
 
 if not os.environ.get('DATABASE_URL', '').startswith('postgresql://'):

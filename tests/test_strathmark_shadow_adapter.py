@@ -24,7 +24,6 @@ from services.strathmark_shadow import (
     ShadowClientConfig,
     ShadowIdentityError,
     ShadowReceiptIntegrityError,
-    ShadowRemoteError,
     ShadowRemoteNotFound,
     ShadowRemoteTimeout,
     ShadowUnsupportedEventError,

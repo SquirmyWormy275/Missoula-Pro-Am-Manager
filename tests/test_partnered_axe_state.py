@@ -9,11 +9,9 @@ This file tests the full lifecycle with a real DB.
 Run:
     pytest tests/test_partnered_axe_state.py -v
 """
-import json
 
 import pytest
 
-from database import db as _db
 from models import EventResult
 from models.competitor import ProCompetitor
 from tests.conftest import make_event, make_pro_competitor, make_tournament

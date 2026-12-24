@@ -19,7 +19,7 @@ from functools import wraps
 from flask import has_app_context, has_request_context
 
 from database import db
-from models import Event, EventResult, Tournament
+from models import Event, Tournament
 from models.competitor import CollegeCompetitor, ProCompetitor
 from models.relay import RelayState, RelayTeam, RelayTeamEvent, RelayTeamMember
 

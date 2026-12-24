@@ -62,7 +62,6 @@ def health():
         try:
             from alembic.config import Config as AlembicConfig
             from alembic.script import ScriptDirectory
-            from flask_migrate import current as alembic_current
             migration_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'migrations')
             alembic_cfg = AlembicConfig()
             alembic_cfg.set_main_option('script_location', migration_dir)
@@ -349,7 +348,6 @@ def tournament_setup(tournament_id):
     existing_config = _get_existing_event_config(tournament)
 
     # Prize money tab data
-    from models.payout_template import PayoutTemplate
     from services import scoring_engine as engine
     pro_events_payout = (Event.query
                          .filter_by(tournament_id=tournament_id, event_type='pro')
@@ -905,7 +903,6 @@ def ops_dashboard(tid):
     # Scratched competitors that still have completed EventResults
     event_ids = [ev.id for ev in all_events]
     if event_ids:
-        from models.competitor import CollegeCompetitor, ProCompetitor
         scratched_college_ids = [
             c.id for c in tournament.college_competitors.filter_by(status='scratched').all()
         ]

@@ -208,7 +208,6 @@ class TestHappyPathSingleEvent:
     """Competitor in one event → one event_result effect."""
 
     def test_one_event_result_effect(self, app):
-        from database import db
         from services.scratch_cascade import compute_scratch_effects
 
         with app.app_context():
@@ -231,7 +230,6 @@ class TestHappyPathPartner:
     """Competitor with partner reference → event_result + partner effects."""
 
     def test_partner_effect_included(self, app):
-        from database import db
         from services.scratch_cascade import compute_scratch_effects
 
         with app.app_context():
@@ -276,7 +274,6 @@ class TestHappyPathRelayTeam:
     """Competitor on relay team → relay_team effect."""
 
     def test_relay_team_effect(self, app):
-        from database import db
         from services.scratch_cascade import compute_scratch_effects
 
         with app.app_context():
@@ -307,7 +304,6 @@ class TestHappyPathRelayTeam:
 
 
 def test_projectable_legacy_relay_stays_undoable_after_scratch(app):
-    from database import db
     from models.relay import RelayState
     from services.proam_relay import ProAmRelay
     from services.scratch_cascade import (
@@ -395,7 +391,6 @@ def test_projectable_legacy_relay_stays_undoable_after_scratch(app):
 
 
 def test_normalized_relay_membership_is_scratched_and_undone(app):
-    from database import db
     from models.relay import RelayState, RelayTeam, RelayTeamMember
     from services.scratch_cascade import (
         compute_scratch_effects,
@@ -448,7 +443,6 @@ def test_normalized_relay_membership_is_scratched_and_undone(app):
 
 
 def test_normalized_relay_undo_preserves_a_later_reassignment(app):
-    from database import db
     from models.relay import RelayState, RelayTeam, RelayTeamMember
     from services.scratch_cascade import (
         compute_scratch_effects,
@@ -510,7 +504,6 @@ def test_normalized_relay_undo_preserves_a_later_reassignment(app):
 
 
 def test_normalized_relay_undo_rejects_a_redrawn_team(app):
-    from database import db
     from models.relay import RelayState, RelayTeam, RelayTeamMember
     from services.scratch_cascade import (
         compute_scratch_effects,
@@ -586,7 +579,6 @@ class TestHappyPathAllEffectTypes:
     """Competitor in 3 events + relay + partner → all effect types present."""
 
     def test_all_effect_types(self, app):
-        from database import db
         from services.scratch_cascade import compute_scratch_effects
 
         with app.app_context():
@@ -647,7 +639,6 @@ class TestEdgeCaseNoEvents:
     """Competitor with no events → empty list."""
 
     def test_no_events_returns_empty(self, app):
-        from database import db
         from services.scratch_cascade import compute_scratch_effects
 
         with app.app_context():
@@ -664,7 +655,6 @@ class TestEdgeCaseAlreadyScratched:
     """Competitor already scratched → returns empty list (no active results)."""
 
     def test_scratched_competitor_no_effects(self, app):
-        from database import db
         from services.scratch_cascade import compute_scratch_effects
 
         with app.app_context():
@@ -684,7 +674,6 @@ class TestEdgeCaseTournamentMismatch:
     """competitor.tournament_id != tournament.id → raises ValueError."""
 
     def test_tournament_id_mismatch_raises(self, app):
-        from database import db
         from services.scratch_cascade import compute_scratch_effects
 
         with app.app_context():
@@ -701,7 +690,6 @@ class TestEdgeCasePartnerAlreadyScratched:
     """Partner already scratched → partner effect description notes it."""
 
     def test_partner_scratched_noted_in_description(self, app):
-        from database import db
         from services.scratch_cascade import compute_scratch_effects
 
         with app.app_context():
@@ -732,7 +720,6 @@ class TestCollegeCompetitorRelayMember:
     """College competitor on relay college_members → relay_team effect."""
 
     def test_college_relay_effect(self, app):
-        from database import db
         from services.scratch_cascade import compute_scratch_effects
 
         with app.app_context():
@@ -759,7 +746,6 @@ class TestFinalizedEventsStandingsEffect:
     """Any finalized event → standings effect included."""
 
     def test_standings_effect_when_finalized_event(self, app):
-        from database import db
         from services.scratch_cascade import compute_scratch_effects
 
         with app.app_context():
@@ -780,7 +766,6 @@ class TestNoStandingsEffectWhenNotFinalized:
     """No finalized events → no standings effect."""
 
     def test_no_standings_effect_when_not_finalized(self, app):
-        from database import db
         from services.scratch_cascade import compute_scratch_effects
 
         with app.app_context():
@@ -831,7 +816,6 @@ class TestExecuteCascadeHappyPath:
     """execute_cascade() sets competitor status to scratched."""
 
     def test_competitor_status_set_to_scratched(self, app):
-        from database import db
         from services.scratch_cascade import compute_scratch_effects, execute_cascade
 
         with app.app_context():
@@ -853,7 +837,6 @@ class TestExecuteCascadeResultStatuses:
     """execute_cascade() sets event result statuses to scratched and zeros points."""
 
     def test_event_results_scratched_and_zeroed(self, app):
-        from database import db
         from models.event import EventResult
         from services.scratch_cascade import compute_scratch_effects, execute_cascade
 
@@ -880,7 +863,6 @@ class TestExecuteCascadeResultStatuses:
             assert updated.payout_amount == 0
 
     def test_scratching_paid_pro_result_reconciles_and_undo_restores_earnings(self, app):
-        from database import db
         from models.competitor import ProCompetitor
         from models.event import EventResult
         from services.scratch_cascade import (
@@ -932,7 +914,6 @@ class TestExecuteCascadeAuditLog:
     """execute_cascade() logs audit entry with scratch_snapshot."""
 
     def test_audit_log_created_with_snapshot(self, app):
-        from database import db
         from models.audit_log import AuditLog
         from services.scratch_cascade import compute_scratch_effects, execute_cascade
 
@@ -963,7 +944,6 @@ class TestExecuteCascadeEmptyEffects:
     """execute_cascade() with empty effects list only sets competitor status."""
 
     def test_empty_effects_only_sets_competitor_scratched(self, app):
-        from database import db
         from services.scratch_cascade import execute_cascade
 
         with app.app_context():
@@ -983,7 +963,6 @@ class TestReverseCascadeHappyPath:
     """reverse_cascade() within 30 min restores all state."""
 
     def test_reverse_refinalizes_an_unchanged_event(self, app):
-        from database import db
         from models.event import Event
         from services.scratch_cascade import (
             compute_scratch_effects,
@@ -1018,7 +997,6 @@ class TestReverseCascadeHappyPath:
             assert db.session.get(Event, event.id).is_finalized is True
 
     def test_reverse_leaves_event_open_after_a_later_score_edit(self, app):
-        from database import db
         from models.event import Event, EventResult
         from services.scratch_cascade import (
             compute_scratch_effects,
@@ -1059,7 +1037,6 @@ class TestReverseCascadeHappyPath:
             assert db.session.get(Event, event.id).is_finalized is False
 
     def test_reverse_restores_competitor_and_results(self, app):
-        from database import db
         from models.event import EventResult
         from services.scratch_cascade import (
             compute_scratch_effects,
@@ -1099,7 +1076,6 @@ class TestReverseCascadeHappyPath:
             assert restored.status == "pending"
 
     def test_reverse_is_one_shot_and_replay_preserves_later_state(self, app):
-        from database import db
         from models.audit_log import AuditLog
         from models.competitor import ProCompetitor
         from models.event import EventResult
@@ -1166,7 +1142,6 @@ class TestReverseCascadeHappyPath:
             ).count() == 1
 
     def test_reverse_refuses_scoring_state_changed_after_scratch(self, app):
-        from database import db
         from models.competitor import ProCompetitor
         from models.event import EventResult
         from services.scratch_cascade import (
@@ -1219,7 +1194,6 @@ class TestReverseCascadeHappyPath:
             assert db.session.get(EventResult, result_id).payout_amount == 75.0
 
     def test_stale_tab_token_cannot_undo_a_newer_scratch(self, app):
-        from database import db
         from models.competitor import ProCompetitor
         from services.scratch_cascade import (
             compute_scratch_effects,
@@ -1288,7 +1262,6 @@ class TestReverseCascadeExpiredWindow:
     def test_expired_window_returns_error(self, app):
         from datetime import timedelta
 
-        from database import db
         from models.audit_log import AuditLog
         from services.scratch_cascade import (
             compute_scratch_effects,
@@ -1327,7 +1300,6 @@ class TestReverseCascadeNoEntry:
     """reverse_cascade() with no audit entry returns 'No scratch to undo'."""
 
     def test_no_audit_entry_returns_error(self, app):
-        from database import db
         from services.scratch_cascade import reverse_cascade
 
         with app.app_context():
@@ -1344,7 +1316,6 @@ class TestExecuteReverseRoundTrip:
     """Integration: execute + reverse leaves DB in original state."""
 
     def test_round_trip_restores_full_state(self, app):
-        from database import db
         from models.competitor import ProCompetitor
         from models.event import EventResult
         from services.scratch_cascade import (
@@ -1420,7 +1391,6 @@ class TestStockSawRebalanceAfterCascadeScratch:
         """
         import json as _json
 
-        from database import db
         from models.competitor import CollegeCompetitor
         from models.event import Event, EventResult
         from models.heat import Heat
@@ -1515,7 +1485,6 @@ class TestStockSawRebalanceAfterCascadeScratch:
         scratch the stand-7 seat of every heat via execute_cascade; assert
         surviving solos alternate 1, 2, 1, 2, 1, 2 across heats 1-6.
         Without the rebalance hook, all six survivors stay on stand 8."""
-        from database import db
         from models.heat import Heat
         from services.scratch_cascade import (
             compute_scratch_effects,
@@ -1567,7 +1536,6 @@ class TestStockSawRebalanceAfterCascadeScratch:
         ever gets weakened."""
         import json as _json
 
-        from database import db
         from models.competitor import CollegeCompetitor
         from models.event import Event, EventResult
         from models.heat import Heat

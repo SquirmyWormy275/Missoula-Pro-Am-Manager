@@ -8,7 +8,6 @@ values that would be generated from config.PRO_EVENTS.
 
 Run:  pytest tests/test_pro_entry_importer.py -v
 """
-import pytest
 
 from services.pro_entry_importer import (
     _EVENT_MAP,

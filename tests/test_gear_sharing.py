@@ -7,8 +7,6 @@ Run:  pytest tests/test_gear_sharing.py -v
 """
 from types import SimpleNamespace
 
-import pytest
-
 from services.gear_sharing import (
     _event_name_aliases,
     build_name_index,

@@ -139,7 +139,6 @@ def _heat_sizes(
 def _case_stock_saw_19_men(app) -> None:
     """Screenshot case: 19 Men's Stock Saw competitors on 2 stands — heat 1
     must be full, heat 10 must be the solo."""
-    from database import db
     from models import CollegeCompetitor, Event, Heat, HeatAssignment, Team, Tournament
     from services.heat_generator import generate_event_heats
 
@@ -236,7 +235,6 @@ def _case_stock_saw_19_men(app) -> None:
 
 
 def _case_stock_saw_13_women(app) -> None:
-    from database import db
     from models import CollegeCompetitor, Event, Heat, HeatAssignment, Team, Tournament
     from services.heat_generator import generate_event_heats
 
@@ -285,7 +283,6 @@ def _case_stock_saw_13_women(app) -> None:
 
 
 def _case_even_field_no_reorder(app) -> None:
-    from database import db
     from models import CollegeCompetitor, Event, Heat, HeatAssignment, Team, Tournament
     from services.heat_generator import generate_event_heats
 
@@ -316,7 +313,6 @@ def _case_even_field_no_reorder(app) -> None:
 
 
 def _case_underhand_7_on_3(app) -> None:
-    from database import db
     from models import CollegeCompetitor, Event, Heat, HeatAssignment, Team, Tournament
     from services.heat_generator import generate_event_heats
 
@@ -348,7 +344,6 @@ def _case_underhand_7_on_3(app) -> None:
 
 
 def _case_springboard_5_odd(app) -> None:
-    from database import db
     from models import CollegeCompetitor, Event, Heat, HeatAssignment, Team, Tournament
     from services.heat_generator import generate_event_heats
 

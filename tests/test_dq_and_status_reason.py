@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-import json
-
-import pytest
-
 from database import db
 from models.event import EventResult
 from tests.conftest import (

@@ -23,8 +23,7 @@ from database import db
 from services.time_utils import utc_now_naive
 
 if TYPE_CHECKING:
-    from models.competitor import CollegeCompetitor, ProCompetitor
-    from models.tournament import Tournament
+    pass
 
 logger = logging.getLogger(__name__)
 
@@ -1465,7 +1464,6 @@ def reverse_cascade(
     from services.flight_builder import lock_tournament_schedule
 
     tournament = lock_tournament_schedule(tournament)
-    from services.proam_relay import ProAmRelay
     from services.scoring_engine import _rebuild_individual_points
 
     def _matches_type(entry) -> bool:

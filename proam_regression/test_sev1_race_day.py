@@ -9,7 +9,6 @@ Backlog reference: PROAM_2026_AUDIT_FINAL_BACKLOG.md section A, items 1-10.
 """
 
 import json
-import os
 import subprocess
 import sys
 import textwrap

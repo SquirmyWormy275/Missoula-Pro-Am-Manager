@@ -21,7 +21,6 @@ from services.registration_import import (
     _build_name_index,
     _check_gender_event,
     _classify_partner_value,
-    _extract_names_from_text,
     _fuzzy_resolve,
     _guess_equipment,
     _is_equipment_text,

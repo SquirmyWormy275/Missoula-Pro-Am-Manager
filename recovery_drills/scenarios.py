@@ -2,19 +2,16 @@
 from __future__ import annotations
 
 import concurrent.futures
-import copy
 import json
 import re
-import signal
 import time
 import urllib.error
-import uuid
 from pathlib import Path
 
 import psycopg2
 
 from recovery_drills.lab import Client, score_payload
-from recovery_drills.ownership import digest, publish, stop_process, wait_until
+from recovery_drills.ownership import digest, wait_until
 
 SCENARIOS = {
     'restore-fresh-postgres': ('R01', 'core'),

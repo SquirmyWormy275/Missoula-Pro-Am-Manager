@@ -200,7 +200,6 @@ class TestScratchPreviewGet:
     """GET /tournament/<tid>/competitor/<cid>/scratch-preview returns JSON effects."""
 
     def test_happy_path_returns_effects_list(self, app):
-        from database import db
 
         with app.app_context():
             t = _seed_tournament(db)
@@ -222,7 +221,6 @@ class TestScratchPreviewGet:
             assert "event_result" in types
 
     def test_happy_path_no_events_returns_empty_list(self, app):
-        from database import db
 
         with app.app_context():
             t = _seed_tournament(db)
@@ -238,7 +236,6 @@ class TestScratchPreviewGet:
 
     def test_idor_guard_wrong_tournament_returns_404(self, app):
         """Competitor belongs to a different tournament — should return 404."""
-        from database import db
         from models.tournament import Tournament
 
         with app.app_context():
@@ -256,7 +253,6 @@ class TestScratchPreviewGet:
             assert resp.status_code in (403, 404)
 
     def test_competitor_not_found_returns_404(self, app):
-        from database import db
 
         with app.app_context():
             t = _seed_tournament(db)
@@ -277,7 +273,6 @@ class TestScratchConfirmPost:
     """POST /tournament/<tid>/competitor/<cid>/scratch-confirm executes cascade."""
 
     def test_happy_path_all_effects_cascade_executes(self, app):
-        from database import db
         from models.competitor import ProCompetitor
         from models.event import EventResult
 
@@ -316,7 +311,6 @@ class TestScratchConfirmPost:
             assert result_reloaded.status == "scratched"
 
     def test_changed_effect_digest_rejects_stale_confirmation(self, app):
-        from database import db
         from models.competitor import ProCompetitor
 
         with app.app_context():
@@ -358,7 +352,6 @@ class TestScratchConfirmPost:
 
     def test_happy_path_partial_effects_only_checked_execute(self, app):
         """Unchecked effects are not applied."""
-        from database import db
         from models.competitor import ProCompetitor
         from models.event import EventResult
 
@@ -406,7 +399,6 @@ class TestScratchConfirmPost:
 
     def test_no_effects_checked_flashes_no_changes(self, app):
         """When no effects are checked, flash 'No changes applied'."""
-        from database import db
 
         with app.app_context():
             t = _seed_tournament(db)
@@ -431,7 +423,6 @@ class TestScratchConfirmPost:
             assert b"No changes" in resp.data or b"scratched" in resp.data.lower()
 
     def test_idor_guard_wrong_tournament_returns_403_or_404(self, app):
-        from database import db
         from models.tournament import Tournament
 
         with app.app_context():
@@ -453,7 +444,6 @@ class TestScratchConfirmPost:
 
     def test_redirect_uses_post_redirect_get(self, app):
         """Direct pro scratches retain their established registration return."""
-        from database import db
 
         with app.app_context():
             t = _seed_tournament(db)
@@ -479,7 +469,6 @@ class TestScratchConfirmPost:
 
     def test_stale_cascade_redirects_to_a_fresh_review(self, app):
         """A competing heat edit rolls the whole cascade back for retry."""
-        from database import db
         from models.competitor import ProCompetitor
 
         with app.app_context():
@@ -511,7 +500,6 @@ class TestScratchConfirmPost:
             assert db.session.get(ProCompetitor, comp_id).status == "active"
 
     def test_locked_cascade_redirects_to_a_fresh_review(self, app):
-        from database import db
         from models.competitor import ProCompetitor
         from services.scratch_cascade import ScratchCascadeConflict
 
@@ -553,7 +541,6 @@ class TestScratchUndoPost:
     """POST /tournament/<tid>/competitor/<cid>/scratch-undo reverses the cascade."""
 
     def test_happy_path_undo_within_window_restores_status(self, app):
-        from database import db
         from models.competitor import ProCompetitor
 
         with app.app_context():
@@ -611,7 +598,6 @@ class TestScratchUndoPost:
 
     def test_undo_after_window_flashes_expired(self, app):
         """When no recent audit entry exists, flash 'Undo window expired' or 'No scratch to undo'."""
-        from database import db
 
         with app.app_context():
             t = _seed_tournament(db)
@@ -633,7 +619,6 @@ class TestScratchUndoPost:
             )
 
     def test_undo_redirects_post_redirect_get(self, app):
-        from database import db
 
         with app.app_context():
             t = _seed_tournament(db)
@@ -651,7 +636,6 @@ class TestScratchUndoPost:
             assert resp.location
 
     def test_stale_undo_returns_to_a_safe_retry(self, app):
-        from database import db
         from models.competitor import ProCompetitor
 
         with app.app_context():
@@ -677,7 +661,6 @@ class TestScratchUndoPost:
             assert db.session.get(ProCompetitor, comp_id).status == "active"
 
     def test_locked_undo_returns_to_a_safe_retry(self, app):
-        from database import db
         from models.competitor import ProCompetitor
         from services.scratch_cascade import ScratchCascadeConflict
 
@@ -714,7 +697,6 @@ class TestRegistrationScratchIntegration:
 
     def test_pro_scratch_route_redirects_to_preview(self, app):
         """POST to registration scratch should redirect to cascade preview page."""
-        from database import db
 
         with app.app_context():
             t = _seed_tournament(db)
@@ -739,7 +721,6 @@ class TestRegistrationScratchIntegration:
 
     def test_college_scratch_route_uses_cascade(self, app):
         """POST to college scratch should use the cascade service."""
-        from database import db
         from models.competitor import CollegeCompetitor
         from models.team import Team
 

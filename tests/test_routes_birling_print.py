@@ -14,7 +14,6 @@ Run:  pytest tests/test_routes_birling_print.py -v
 
 from __future__ import annotations
 
-import json
 import uuid
 
 import pytest

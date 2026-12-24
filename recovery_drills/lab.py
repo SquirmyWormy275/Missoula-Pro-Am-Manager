@@ -5,7 +5,6 @@ import contextlib
 import html.parser
 import http.cookiejar
 import json
-import os
 import secrets
 import shutil
 import signal
@@ -26,11 +25,9 @@ from recovery_drills.ownership import (
     OwnedRun,
     Refused,
     child_environment,
-    digest,
     no_alias,
     process_identity,
     publish,
-    stop_process,
     wait_until,
 )
 

@@ -8,7 +8,6 @@ _validate_college_entry_constraints, _generate_team_code) are excluded.
 Run:  pytest tests/test_excel_io.py -v
 """
 import pandas as pd
-import pytest
 
 from services.excel_io import (
     _abbreviate_school,

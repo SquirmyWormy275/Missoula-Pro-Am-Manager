@@ -11,8 +11,6 @@ Run:  pytest tests/test_partner_matching.py -v
 """
 from types import SimpleNamespace
 
-import pytest
-
 from services.partner_matching import (
     _is_entered,
     _normalize_name,

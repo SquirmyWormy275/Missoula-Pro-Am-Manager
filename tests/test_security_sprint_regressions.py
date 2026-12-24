@@ -256,6 +256,25 @@ def test_demo_routes_reject_scoped_account(security_app):
     assert client.post('/demo/clear').status_code == 403
 
 
+def test_demo_generate_and_clear_work_without_sys_path_mutation(security_app):
+    import sys
+
+    app = security_app
+    admin_client = _login_as(app, app.config['ADMIN_ID'])
+    sys_path_before = list(sys.path)
+
+    gen_resp = admin_client.post('/demo/generate', follow_redirects=False)
+    assert gen_resp.status_code == 302
+    assert list(sys.path) == sys_path_before
+    with app.app_context():
+        assert Tournament.query.filter(Tournament.name.like('[DEMO] %')).count() == 1
+
+    clear_resp = admin_client.post('/demo/clear', follow_redirects=False)
+    assert clear_resp.status_code == 302
+    with app.app_context():
+        assert Tournament.query.filter(Tournament.name.like('[DEMO] %')).count() == 0
+
+
 def test_headshots_enforce_tournament_scope(security_app, tmp_path):
     app = security_app
     app.config['UPLOAD_FOLDER'] = str(tmp_path)

@@ -2,7 +2,6 @@
 import io
 import os
 import ssl
-import threading
 import zipfile
 from concurrent.futures import Future
 from unittest.mock import MagicMock

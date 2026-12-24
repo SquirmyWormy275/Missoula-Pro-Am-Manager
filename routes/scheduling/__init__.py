@@ -17,14 +17,13 @@ Sub-module layout:
   shadow_marks.py    — complete scoring-inert V2 shadow workflow
   birling.py         — birling_manage, birling_generate, birling_record_match, birling_reset, birling_finalize
 """
-import json
 import re
 
 from flask import Blueprint
 
 from config import LIST_ONLY_EVENT_NAMES
 from database import db
-from models import Event, EventResult, Flight, Heat, HeatAssignment, Tournament
+from models import Event, EventResult, Heat, Tournament
 from models.competitor import CollegeCompetitor, ProCompetitor
 
 scheduling_bp = Blueprint('scheduling', __name__)
@@ -403,22 +402,25 @@ def _build_pro_flights_if_possible(
 # IMPORTANT: these imports must come AFTER scheduling_bp and all shared helpers
 # are defined above, so sub-modules can import them without NameError.
 # ---------------------------------------------------------------------------
-from . import (
-    ability_rankings,  # noqa: F401, E402
-    assign_marks,  # noqa: F401, E402
-    birling,  # noqa: F401, E402
-    events,  # noqa: F401, E402
-    flights,  # noqa: F401, E402
-    friday_feature,  # noqa: F401, E402
-    heat_sheets,  # noqa: F401, E402
-    heats,  # noqa: F401, E402
-    partners,  # noqa: F401, E402
-    preflight,  # noqa: F401, E402
-    print_hub,  # noqa: F401, E402
-    pro_checkout_roster,  # noqa: F401, E402
-    shadow_marks,  # noqa: F401, E402
-    show_day,  # noqa: F401, E402
-)
+import importlib as _importlib
+
+for _submod in (
+    'ability_rankings',
+    'assign_marks',
+    'birling',
+    'events',
+    'flights',
+    'friday_feature',
+    'heat_sheets',
+    'heats',
+    'partners',
+    'preflight',
+    'print_hub',
+    'pro_checkout_roster',
+    'shadow_marks',
+    'show_day',
+):
+    _importlib.import_module(f'{__name__}.{_submod}')
 
 # Re-export helpers used by routes/main.py (tournament_setup)
 from .events import _get_existing_event_config, _with_field_key  # noqa: F401, E402

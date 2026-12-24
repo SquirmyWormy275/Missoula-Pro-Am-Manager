@@ -244,7 +244,6 @@ class TestStockSawSoloAlternationOnGeneration:
 
         This verifies rebalance is reachable via the actual mutation path
         (scratch), not just via the initial generate."""
-        import json
 
         from models import EventResult
         from services.heat_generator import (

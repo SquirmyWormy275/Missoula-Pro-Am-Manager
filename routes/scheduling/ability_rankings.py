@@ -8,8 +8,8 @@ from flask import flash, redirect, render_template, request, url_for
 
 from config import event_rank_category as _event_rank_category
 from database import db
-from models import Event, Tournament
-from models.competitor import CollegeCompetitor, ProCompetitor
+from models import Tournament
+from models.competitor import ProCompetitor
 from services import birling_rows
 from services.audit import log_action
 from services.cache_invalidation import invalidate_tournament_caches

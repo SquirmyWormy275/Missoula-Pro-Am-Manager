@@ -5,10 +5,9 @@ import concurrent.futures
 import hashlib
 import shutil
 import time
-from pathlib import Path
 
 from recovery_drills.lab import ROOT, Client
-from recovery_drills.ownership import process_identity, stop_process, wait_until
+from recovery_drills.ownership import process_identity, wait_until
 from recovery_drills.scenarios import check, submit, verify_values
 
 SYNC = """async (remove) => {
