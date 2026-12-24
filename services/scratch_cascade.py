@@ -1435,7 +1435,7 @@ def find_undoable_scratches(competitor_ids, competitor_type: str | None = None) 
 
 def reverse_cascade(
     competitor_id: int,
-    judge_user_id: int,
+    judge_user_id: int | None,
     tournament,
     competitor_type: str | None = None,
     expected_undo_token: str | None = None,
