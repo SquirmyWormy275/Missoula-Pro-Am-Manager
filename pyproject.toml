@@ -12,6 +12,7 @@ authors = [{ name = "Alex Kaper" }]
 
 [project.optional-dependencies]
 dev = [
+    "mypy>=1.20",
     "pytest>=7.0",
     "pytest-cov>=4.0",
     "ruff>=0.4",
@@ -59,8 +60,21 @@ ignore = [
 "tests/*" = ["F841"]
 # Migrations are auto-generated; we don't lint them
 "migrations/versions/*" = ["E", "F", "W", "I"]
-# Sub-module imports MUST come after scheduling_bp and shared helpers are
+# Sub-module imports MUST come after blueprint and shared helpers are
 # defined — this is intentional to avoid circular imports.
 "routes/scheduling/__init__.py" = ["E402"]
+"routes/scoring/__init__.py" = ["E402"]
 # import_routes.py has logging setup before imports.
 "routes/import_routes.py" = ["E402"]
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+follow_imports = "silent"
+files = [
+    "services/preflight",
+    "routes/scoring",
+    "routes/auth.py",
+    "config.py",
+    "database.py",
+]

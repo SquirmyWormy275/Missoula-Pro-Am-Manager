@@ -51,7 +51,8 @@ flowchart LR
 
 - **PostgreSQL `SKIP LOCKED` Shadow Outbox:** Handicap mark requests to [STRATHMARK](https://github.com/akaper275/STRATHMARK) are enqueued transactionally and delivered asynchronously using `FOR UPDATE SKIP LOCKED` with explicit operator preflight review, checksummed sheets, and strict isolation from official scoring ([`docs/STRATHMARK_SHADOW_OPERATIONS.md`](docs/STRATHMARK_SHADOW_OPERATIONS.md)).
 - **Race-Day Offline Scoring & Replay:** Authorized staff explicitly prepare heat pages for offline use (`static/sw.js`, `static/offline_queue.js`). Queued dual-stopwatch entries are bound to the issuing account, role, tournament, heat version, and state digest, signed with a user-bound HMAC, and replayed idempotently with durable server-side receipts.
-- **Constraint-Aware Scheduling & Material Planning:** The [heat generator](services/heat_generator.py) groups ranked competitors by ability, enforces gear-sharing separation, and assigns Stock Saw stands; the [flight builder](services/flight_builder.py) optimizes Saturday running order for athlete rest and course resets; [Virtual Woodboss](services/woodboss.py) calculates chopping block and saw-log quantities directly from enrollment data.
+- **Constraint-Aware Scheduling, Preflight & Material Planning:** The [preflight package](services/preflight/) validates roster, partner, gear, and Saturday flight invariants before generation; the [heat generator](services/heat_generator.py) groups ranked competitors by ability, enforces gear-sharing separation, and assigns Stock Saw stands; the [flight builder](services/flight_builder.py) optimizes Saturday running order for athlete rest and course resets; [Virtual Woodboss](services/woodboss.py) calculates chopping block and saw-log quantities directly from enrollment data.
+- **Modular Scoring Blueprint:** [`routes/scoring/`](routes/scoring/) isolates heat entry & locking, event finalization & throw-offs, scratch cascades, payouts & settlement, printable sheets, HMAC-verified offline replay, and admin cache repair into focused sub-modules.
 - **Encrypted Backups & Crash-Window Recovery Drills:** Scheduled PostgreSQL backups verify pinned `age` 1.3.2 binaries and official Postgres image digests before encrypting ciphertext-only artifacts. CI continuously rehearses backup restoration and dual score-commit crash windows using owned processes ([`docs/RECOVERY_DRILLS.md`](docs/RECOVERY_DRILLS.md)).
 
 ---
@@ -103,11 +104,14 @@ pytest -m smoke
 
 # Run Ruff linter (E, F, W, I including F401, F811, E722)
 ruff check .
+
+# Run Mypy static typecheck on configured core modules
+python -m mypy
 ```
 
 GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs a multi-lane gate on pushes and pull requests to `main`:
 
-1. **lint** — bytecode compilation check + `ruff check .`
+1. **lint** — bytecode compilation check + `ruff check .` + `python -m mypy`
 2. **test** — fast isolated SQLite unit & integration suite
 3. **postgres-smoke** & **unit-postgres** — full migrations, runtime smoke, and concurrent PostgreSQL shadow-delivery tests
 4. **migration-safety** — Alembic migration integrity and PostgreSQL upgrade/downgrade safety checks
@@ -127,6 +131,10 @@ Production deploys automatically from `main` on Railway with `flask db upgrade` 
 - **[docs/STRATHMARK_SHADOW_OPERATIONS.md](docs/STRATHMARK_SHADOW_OPERATIONS.md)** — Shadow handicap workflow and outbox operations
 - **[docs/RECOVERY_DRILLS.md](docs/RECOVERY_DRILLS.md)** — Crash-window, backup restore, and offline replay drills
 - **[docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md)** & **[docs/ROLLBACK_SOP.md](docs/ROLLBACK_SOP.md)** — Release and rollback procedures
+- **Architecture Decision Records (`docs/adr/`):**
+  - **[ADR 001: PostgreSQL `SKIP LOCKED` Shadow Outbox](docs/adr/001-postgres-skip-locked-shadow-outbox.md)**
+  - **[ADR 002: User-Bound HMAC Offline Score Replay](docs/adr/002-hmac-offline-score-replay.md)**
+  - **[ADR 003: Modular Preflight and Scoring Boundaries](docs/adr/003-modular-preflight-and-scoring-boundaries.md)**
 
 ---
 
