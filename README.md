@@ -12,10 +12,10 @@ Missoula Pro-Am Manager is the web operations hub in a four-repository timberspo
 
 | Repository | Role |
 |---|---|
-| **[Missoula-Pro-Am-Manager](https://github.com/SquirmyWormy275/Missoula-Pro-Am-Manager)** *(this repo)* | Production Flask + PostgreSQL web platform for registration, scheduling, scoring, payouts, wood planning, and portals |
-| **[STRATHMARK](https://github.com/SquirmyWormy275/STRATHMARK)** | Core timbersports handicapping engine (empirical Bayes + ML start-mark prediction and race simulation) |
-| **[STRATHEX](https://github.com/SquirmyWormy275/STRATHEX)** | Offline judge CLI for field handicapping and standalone mark calculation |
-| **[BMIS-365-Fall-2025-Project](https://github.com/SquirmyWormy275/BMIS-365-Fall-2025-Project)** | Archived Fall 2025 University of Montana academic origin prototype |
+| **[Missoula-Pro-Am-Manager](https://github.com/akaper275/Missoula-Pro-Am-Manager)** *(this repo)* | Production Flask + PostgreSQL web platform for registration, scheduling, scoring, payouts, wood planning, and portals |
+| **[STRATHMARK](https://github.com/akaper275/STRATHMARK)** | Core timbersports handicapping engine (empirical Bayes + ML start-mark prediction and race simulation) |
+| **[STRATHEX](https://github.com/akaper275/STRATHEX)** | Offline judge CLI for field handicapping and standalone mark calculation |
+| **[BMIS-365-Fall-2025-Project](https://github.com/akaper275/BMIS-365-Fall-2025-Project)** | Archived Fall 2025 University of Montana academic origin prototype |
 
 ```mermaid
 flowchart LR
@@ -49,7 +49,7 @@ flowchart LR
 
 ## Key Engineering Highlights
 
-- **PostgreSQL `SKIP LOCKED` Shadow Outbox:** Handicap mark requests to [STRATHMARK](https://github.com/SquirmyWormy275/STRATHMARK) are enqueued transactionally and delivered asynchronously using `FOR UPDATE SKIP LOCKED` with explicit operator preflight review, checksummed sheets, and strict isolation from official scoring ([`docs/STRATHMARK_SHADOW_OPERATIONS.md`](docs/STRATHMARK_SHADOW_OPERATIONS.md)).
+- **PostgreSQL `SKIP LOCKED` Shadow Outbox:** Handicap mark requests to [STRATHMARK](https://github.com/akaper275/STRATHMARK) are enqueued transactionally and delivered asynchronously using `FOR UPDATE SKIP LOCKED` with explicit operator preflight review, checksummed sheets, and strict isolation from official scoring ([`docs/STRATHMARK_SHADOW_OPERATIONS.md`](docs/STRATHMARK_SHADOW_OPERATIONS.md)).
 - **Race-Day Offline Scoring & Replay:** Authorized staff explicitly prepare heat pages for offline use (`static/sw.js`, `static/offline_queue.js`). Queued dual-stopwatch entries are bound to the issuing account, role, tournament, heat version, and state digest, signed with a user-bound HMAC, and replayed idempotently with durable server-side receipts.
 - **Constraint-Aware Scheduling & Material Planning:** The [heat generator](services/heat_generator.py) groups ranked competitors by ability, enforces gear-sharing separation, and assigns Stock Saw stands; the [flight builder](services/flight_builder.py) optimizes Saturday running order for athlete rest and course resets; [Virtual Woodboss](services/woodboss.py) calculates chopping block and saw-log quantities directly from enrollment data.
 - **Encrypted Backups & Crash-Window Recovery Drills:** Scheduled PostgreSQL backups verify pinned `age` 1.3.2 binaries and official Postgres image digests before encrypting ciphertext-only artifacts. CI continuously rehearses backup restoration and dual score-commit crash windows using owned processes ([`docs/RECOVERY_DRILLS.md`](docs/RECOVERY_DRILLS.md)).
