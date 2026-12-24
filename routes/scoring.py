@@ -68,7 +68,6 @@ _OFFLINE_ASSET_FILENAMES = (
     'vendor/bootstrap/js/bootstrap.bundle.min.js',
     'css/theme.css',
     'img/favicon.svg',
-    'img/flag_of_arapaho_nation.svg',
     'img/missoula-pro-am-logo.png',
     'offline_queue.js',
     'js/offline_queue_shared.js',

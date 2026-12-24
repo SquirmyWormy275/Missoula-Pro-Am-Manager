@@ -4,7 +4,6 @@ Flask application entry point for the Missoula Pro Am Tournament Manager.
 import os
 import re
 import secrets as _secrets
-import time
 
 from flask import (
     Flask,
@@ -17,7 +16,6 @@ from flask import (
     render_template,
     request,
     send_from_directory,
-    session,
 )
 from flask_wtf.csrf import CSRFError, CSRFProtect
 from sqlalchemy import event as sa_event
@@ -144,16 +142,6 @@ PUBLIC_MAIN_ENDPOINTS = {
     'main.health',
 }
 
-
-def _can_access_arapaho_mode(endpoint: str) -> bool:
-    """Only judge/admin context can use Arapaho mode."""
-    if endpoint.startswith('portal.') or endpoint == 'main.index':
-        return False
-    if not HAS_FLASK_LOGIN:
-        return False
-    if not getattr(current_user, 'is_authenticated', False):
-        return False
-    return bool(getattr(current_user, 'is_judge', False) or getattr(current_user, 'is_admin', False))
 
 def _print_startup_error_banner(error: BaseException) -> None:
     """Print an impossible-to-miss boxed error banner to stderr.
@@ -319,16 +307,9 @@ def _create_app_inner():
     # Inject text constants into all templates
     @app.context_processor
     def inject_strings():
-        endpoint = request.endpoint or ''
-        arapaho_allowed = _can_access_arapaho_mode(endpoint)
-        lock_until = session.get('arapaho_language_lock_until')
-        remaining = 0
-        if isinstance(lock_until, (int, float)):
-            remaining = max(0, int(lock_until - time.time()))
-
         # Unscored heat count for sidebar badge — only when inside a tournament route.
         # DB query lives in services/sidebar_aggregator.py so app.py stays free of
-        # ORM logic per CLAUDE.md §6 development rule.
+        # ORM logic.
         from services.sidebar_aggregator import unscored_heats_count
         tid = request.view_args.get('tournament_id') if request.view_args else None
         show_judge_sidebar = bool(
@@ -338,18 +319,11 @@ def _create_app_inner():
         )
         unscored_heats = unscored_heats_count(tid) if show_judge_sidebar else 0
 
-        # Public languages always available; restricted languages (Arapaho) only for judge/admin.
-        available_languages = dict(text.PUBLIC_LANGUAGES)
-        if arapaho_allowed:
-            available_languages.update(text.RESTRICTED_LANGUAGES)
-
         return {
             'NAV': text.section('NAV'),
             'COMPETITION': text.section('COMPETITION'),
-            'LANGUAGES': available_languages,
+            'LANGUAGES': dict(text.PUBLIC_LANGUAGES),
             'CURRENT_LANG': text.get_language(),
-            'ARAPAHO_ALLOWED': arapaho_allowed,
-            'ARAPAHO_LOCK_REMAINING': remaining,
             'ui': text.ui,
             'unscored_heats': unscored_heats,
             # Cache-bust token for static asset URLs. Uses theme.css mtime so
@@ -516,14 +490,6 @@ def _create_app_inner():
         the after_request inline-tag injector."""
         g.csp_nonce = _secrets.token_urlsafe(16)
 
-    @app.before_request
-    def enforce_language_access():
-        """Force English if a restricted language is active outside Judge/Admin context."""
-        endpoint = request.endpoint or ''
-        if text.get_language() in text.RESTRICTED_LANGUAGES and not _can_access_arapaho_mode(endpoint):
-            text.set_language('en')
-        return None
-
     @app.after_request
     def apply_html_post_processing(response: Response):
         """Final HTML body transforms: language translation + CSP nonce injection.
@@ -547,8 +513,8 @@ def _create_app_inner():
         changed = False
 
         # 1. Full-page translation for any non-default language that has a
-        # phrase map (currently Arapaho and Russian). The DEFAULT_LANGUAGE
-        # ('en') is the source text — no translation pass needed for it.
+        # phrase map (currently Russian). The DEFAULT_LANGUAGE ('en') is the
+        # source text — no translation pass needed for it.
         active_lang = text.get_language()
         if active_lang != text.DEFAULT_LANGUAGE and active_lang in text.TRANSLATIONS:
             translated = text.translate_html(body, lang=active_lang)

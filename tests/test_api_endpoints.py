@@ -159,7 +159,7 @@ class TestStandingsPollAPI:
 # ---------------------------------------------------------------------------
 
 class TestHandicapInputAPI:
-    """GET /api/public/tournaments/<tid>/handicap-input — Arapaho mode."""
+    """GET /api/public/tournaments/<tid>/handicap-input — STRATHMARK handicap feed."""
 
     def test_handicap_input_returns_json(self, client, db_session, tournament):
         db_session.commit()

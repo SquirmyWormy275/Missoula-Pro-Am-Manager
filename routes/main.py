@@ -14,7 +14,6 @@ from flask import (
     redirect,
     render_template,
     request,
-    session,
     url_for,
 )
 from sqlalchemy import text as sql_text
@@ -177,15 +176,6 @@ def health_diag():
     })
 
 
-def _can_access_arapaho_mode() -> bool:
-    endpoint = request.endpoint or ''
-    if endpoint.startswith('portal.') or endpoint == 'main.index':
-        return False
-    if not getattr(current_user, 'is_authenticated', False):
-        return False
-    return bool(getattr(current_user, 'is_judge', False) or getattr(current_user, 'is_admin', False))
-
-
 def _safe_redirect_target(target: str | None):
     """Only allow local relative redirects."""
     from routes.auth import _safe_redirect_target as safe_target
@@ -238,31 +228,7 @@ def judge_dashboard():
 @main_bp.route('/language/<lang_code>')
 def set_language(lang_code):
     """Update UI language and return user to the previous page."""
-    current_lang = text.get_language()
-    now_ts = time.time()
-    lock_until = session.get('arapaho_language_lock_until')
-    if isinstance(lock_until, (int, float)) and now_ts >= lock_until:
-        session.pop('arapaho_language_lock_until', None)
-        lock_until = None
-
-    if (
-        current_lang == 'arp'
-        and lang_code != 'arp'
-        and isinstance(lock_until, (int, float))
-        and now_ts < lock_until
-    ):
-        remaining = int(lock_until - now_ts)
-        flash(f"Northern Arapaho mode is locked for {remaining} more seconds.", 'warning')
-        text.set_language('arp')
-        next_page = _safe_redirect_target(request.args.get('next'))
-        return redirect(next_page or url_for('main.index'))
-
-    if lang_code == 'arp' and not _can_access_arapaho_mode():
-        text.set_language('en')
-        flash(text.FLASH['arapaho_restricted'], 'warning')
-    elif text.set_language(lang_code):
-        if current_lang == 'en' and lang_code == 'arp':
-            session['arapaho_language_lock_until'] = now_ts + 410
+    if text.set_language(lang_code):
         flash(
             text.FLASH['language_changed'].format(language=text.get_language_name(lang_code)),
             'success'

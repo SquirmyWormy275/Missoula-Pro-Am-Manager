@@ -65,8 +65,6 @@ SESSION_HANDOFF_*.md
 # (the one command that applies it). Nothing in there is source.
 _claude_inbox/
 
-# Loose patch files dropped in the repo root by that transfer. Root-anchored on
-# purpose: phase0_identity_substrate.patch is already tracked and stays tracked,
-# and a patch committed deliberately somewhere other than the root still shows.
+# Loose patch files dropped in the repo root.
 /*.patch
 /*.mbox
