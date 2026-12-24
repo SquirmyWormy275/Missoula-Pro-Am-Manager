@@ -406,8 +406,8 @@ def _create_app_inner():
     csrf.exempt(app.view_functions['scoring.replay_offline_score'])
     # Phase 4 (V2.8.0) admin scoring repair — JSON-returning POST, no HTML form,
     # admin role gate inside the route.  CSRF exemption matches the existing
-    # pattern for replay_offline_score.
-    csrf.exempt('scoring.repair_points')
+    # pattern for replay_offline_score (must pass the view function object).
+    csrf.exempt(app.view_functions['scoring.repair_points'])
     app.register_blueprint(reporting_bp, url_prefix='/reporting')
     app.register_blueprint(proam_relay_bp)
     app.register_blueprint(partnered_axe_bp)
@@ -613,7 +613,7 @@ def _create_app_inner():
     # --- CORS for public API endpoints ---
     @app.after_request
     def set_cors_headers(response: Response):
-        if request.path.startswith('/api/public/'):
+        if request.path.startswith(('/api/public/', '/api/v1/public/')):
             response.headers['Access-Control-Allow-Origin'] = '*'
             response.headers['Access-Control-Allow-Methods'] = 'GET, OPTIONS'
             response.headers['Access-Control-Allow-Headers'] = 'Content-Type'

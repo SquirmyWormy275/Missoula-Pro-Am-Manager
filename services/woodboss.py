@@ -1585,9 +1585,12 @@ def build_preset_from_config(tournament_id):
     return preset
 
 
-def get_history_report():
+def get_history_report(tournament_id=None):
     """
     Cross-tournament summary for forecasting.
+
+    When ``tournament_id`` is provided (e.g. for a tournament-scoped staff
+    account), restricts the summary to that tournament only.
 
     Returns a list of dicts, one per tournament (newest first):
         {
@@ -1600,7 +1603,10 @@ def get_history_report():
     """
     from models.tournament import Tournament
 
-    tournaments = Tournament.query.order_by(Tournament.year.desc(), Tournament.name).all()
+    query = Tournament.query
+    if tournament_id is not None:
+        query = query.filter_by(id=tournament_id)
+    tournaments = query.order_by(Tournament.year.desc(), Tournament.name).all()
     results = []
     for t in tournaments:
         configs = _get_configs(t.id)

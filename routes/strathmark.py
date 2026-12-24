@@ -9,9 +9,8 @@ Returns a minimal HTML page showing:
   - Count of results in the global STRATHMARK database for this show
   - List of college competitor names skipped during result pushes
 
-No authentication is required — this page is intended for localhost use by
-the show director only.  Do not expose it on a public network without adding
-auth.
+Judge/admin authentication is required (enforced by MANAGEMENT_BLUEPRINTS
+in app.py).
 """
 from __future__ import annotations
 

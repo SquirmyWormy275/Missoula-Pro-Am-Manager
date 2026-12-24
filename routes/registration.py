@@ -1784,6 +1784,18 @@ def serve_headshot(filename):
     from flask import send_from_directory
     headshots_dir = os.path.join(current_app.config['UPLOAD_FOLDER'], 'headshots')
     # Security: disallow path traversal
-    if '..' in filename or filename.startswith('/'):
+    if '..' in filename or filename.startswith('/') or '\\' in filename:
         flask_abort(400)
+    if (
+        getattr(current_user, 'is_authenticated', False)
+        and getattr(current_user, 'tournament_id', None) is not None
+    ):
+        owner = (
+            ProCompetitor.query.filter_by(headshot_filename=filename).first()
+            or CollegeCompetitor.query.filter_by(headshot_filename=filename).first()
+        )
+        if owner is None:
+            flask_abort(404)
+        if not current_user.can_access_tournament(owner.tournament_id):
+            flask_abort(403)
     return send_from_directory(headshots_dir, filename)

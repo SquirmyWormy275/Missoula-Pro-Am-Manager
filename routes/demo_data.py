@@ -9,13 +9,15 @@ import json
 import logging
 from datetime import date
 
-from flask import Blueprint, flash, redirect, request, url_for
+from flask import Blueprint, abort, flash, redirect, request, url_for
+from flask_login import current_user
 
 from database import db
 from models.competitor import CollegeCompetitor, ProCompetitor
 from models.event import Event, EventResult
 from models.team import Team
 from models.tournament import Tournament
+from routes.auth import _safe_redirect_target
 
 logger = logging.getLogger(__name__)
 
@@ -102,13 +104,16 @@ def _map_event_name_to_config(event_name, event_type, gender):
 @demo_bp.route('/generate', methods=['POST'])
 def generate():
     """Create a full demo tournament with all synthetic data."""
+    if getattr(current_user, 'is_authenticated', False) and getattr(current_user, 'tournament_id', None) is not None:
+        abort(403)
+
     syn = _load_synthetic()
 
     # Prevent duplicate demo tournaments
     existing = Tournament.query.filter(Tournament.name.like(f'{DEMO_PREFIX}%')).first()
     if existing:
         flash('A demo tournament already exists. Clear it first.', 'warning')
-        return redirect(request.referrer or url_for('main.judge_dashboard'))
+        return redirect(_safe_redirect_target(request.referrer) or url_for('main.judge_dashboard'))
 
     try:
         # --- Tournament ---
@@ -353,7 +358,7 @@ def generate():
         logger.exception('Failed to generate demo data')
         flash(f'Failed to generate demo data: {e}', 'error')
 
-    return redirect(request.referrer or url_for('main.judge_dashboard'))
+    return redirect(_safe_redirect_target(request.referrer) or url_for('main.judge_dashboard'))
 
 
 # ---------------------------------------------------------------------------
@@ -363,11 +368,14 @@ def generate():
 @demo_bp.route('/clear', methods=['POST'])
 def clear():
     """Remove all demo tournaments and their cascaded data."""
+    if getattr(current_user, 'is_authenticated', False) and getattr(current_user, 'tournament_id', None) is not None:
+        abort(403)
+
     try:
         demos = Tournament.query.filter(Tournament.name.like(f'{DEMO_PREFIX}%')).all()
         if not demos:
             flash('No demo tournaments found.', 'info')
-            return redirect(request.referrer or url_for('main.judge_dashboard'))
+            return redirect(_safe_redirect_target(request.referrer) or url_for('main.judge_dashboard'))
 
         count = 0
         for tournament in demos:
@@ -434,4 +442,4 @@ def clear():
         logger.exception('Failed to clear demo data')
         flash(f'Failed to clear demo data: {e}', 'error')
 
-    return redirect(request.referrer or url_for('main.judge_dashboard'))
+    return redirect(_safe_redirect_target(request.referrer) or url_for('main.judge_dashboard'))

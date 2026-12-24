@@ -126,7 +126,9 @@ def _scoring_csrf_error(_error):
             400,
         )
     flash('Your session expired for security. Please try that action again.', 'warning')
-    return redirect(request.referrer or request.path or '/')
+    from routes.auth import _safe_redirect_target
+    target = _safe_redirect_target(request.referrer) or request.path or '/'
+    return redirect(target)
 
 
 def _current_user_id() -> int | None:
@@ -2510,12 +2512,13 @@ def repair_points(tournament_id):
             for team in teams:
                 team.recalculate_points()
         db.session.commit()
-    except Exception as exc:
+    except Exception:
         db.session.rollback()
         import logging as _logging
-        _logging.getLogger(__name__).error('repair_points failed for tournament %s: %s',
-                                           tournament_id, exc)
-        return jsonify({'ok': False, 'message': f'Repair failed: {exc}'}), 500
+        _logging.getLogger(__name__).exception(
+            'repair_points failed for tournament %s', tournament_id
+        )
+        return jsonify({'ok': False, 'message': 'Repair failed due to an internal error.'}), 500
 
     invalidate_tournament_caches(tournament_id)
     log_action('points_cache_rebuilt', 'tournament', tournament_id, {

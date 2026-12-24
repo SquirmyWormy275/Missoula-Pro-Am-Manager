@@ -914,8 +914,9 @@ def recompute_saw_blocks(tournament_id):
     except Exception as exc:
         flash(f'Saw block recompute failed: {exc}', 'error')
 
+    from routes.auth import _safe_redirect_target
     return redirect(
-        request.referrer
+        _safe_redirect_target(request.referrer)
         or url_for('scheduling.event_list', tournament_id=tournament_id)
     )
 
