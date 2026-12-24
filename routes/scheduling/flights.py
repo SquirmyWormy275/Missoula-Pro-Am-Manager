@@ -44,6 +44,9 @@ from services.schedule_generation import (
 from services.schedule_generation import (
     read_flight_sizing_config as _read_flight_sizing_config,
 )
+from services.schedule_generation import (
+    resolve_num_flights as _resolve_num_flights_from_persisted_config,  # noqa: F401
+)
 
 from . import _max_per_heat, scheduling_bp
 from .spillover_feedback import flash_spillover_result, spillover_result_payload
